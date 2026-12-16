@@ -1,1 +1,1 @@
-# org-team7-urbanplanner
+# ieee-hongik-icdesign
