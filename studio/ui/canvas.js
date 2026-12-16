@@ -1,0 +1,258 @@
+// World coordinates: Xschem units (Y down) and Magic lambda (Y up).
+export const colors={nwell:'#8597fc',ndiff:'#51dd92',pdiff:'#ff786a',poly:'#ffae45',psubdiff:'#ff9ebb',nsubdiff:'#90dbc9',locali:'#6dcaf8',metal1:'#608aff',metal2:'#b980ff',ndiffc:'#b5ffe4',pdiffc:'#ffcfb8',polycont:'#ffe58f',psubdiffcont:'#ffcee2',nsubdiffcont:'#acfff2',viali:'#e0f0ff',via1:'#f1caff'};
+const $=id=>document.getElementById(id);
+const svg=$('canvas'),teal='#59e4c7',amber='#ffbd68',white='#eff6ff',red='#ff647c';
+const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+const line=(x,y,u,v,color=teal,w=2,extra='')=>'<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+v+'" stroke="'+color+'" stroke-width="'+w+'" '+extra+'/>';
+const rect=(x,y,w,h,fill,stroke='none',extra='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+fill+'" stroke="'+stroke+'" '+extra+'/>';
+const dot=(x,y,r,c)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>';
+const text=(x,y,t,c=white,size=13,align='start')=>'<text x="'+x+'" y="'+y+'" fill="'+c+'" font-size="'+size+'" text-anchor="'+align+'">'+t+'</text>';
+const same=(a,b)=>a&&b&&a[0]===b[0]&&a[1]===b[1];
+let s,ui,W,H,z,views={},wave={},hits=[],plot;
+const layout=()=>s.view==='layout';
+const unit=()=>layout()?1:10;
+const X=x=>(x-z.x)*z.k+W/2;
+const Y=y=>(y-z.y)*z.k*(layout()?-1:1)+H/2;
+const world=(x,y)=>[z.x+(x-W/2)/z.k,z.y+(y-H/2)/z.k*(layout()?-1:1)];
+const snap=p=>p.map(v=>Math.round(v/unit())*unit());
+const xy=e=>{const r=svg.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
+export function setup(state,actions){
+ s=state;ui=actions;
+ new ResizeObserver(()=>{views={};draw()}).observe(svg);
+ svg.addEventListener('pointerdown',down);svg.addEventListener('pointermove',move);svg.addEventListener('pointerup',up);
+ svg.addEventListener('pointercancel',()=>{s.drag=null;s.preview=null;draw()});
+ svg.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1/1.22:1.22,...xy(e))},{passive:false});
+ svg.addEventListener('dblclick',()=>{if(s.view==='wave')fit()});
+}
+export function reset(){views={};waveReset();s.drag=s.preview=s.start=null}
+export function waveReset(){wave={};plot=null}
+function boxFit([x,y,u,v]){
+ const k=clamp(Math.min((W-136)/Math.max(100,u-x),(H-110)/Math.max(100,v-y)),.03,8);
+ z=views[s.view]={x:(x+u)/2,y:(y+v)/2,k,base:k}
+}
+function fitCell(){
+ const c=s.cell;
+ const pairs=layout()?[...c.rects.flatMap(([,x,y,u,v])=>[[x,y],[u,v]]),...c.labels.map(a=>a.slice(-2))]:
+  [...c.pins.map(a=>a.slice(-2)),...c.devices.flatMap(d=>[[d.x-45,d.y-35],[d.x+70,d.y+35]]),...c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]])];
+ if(!pairs.length)return boxFit(layout()?[0,0,350,740]:[0,-270,360,10]);
+ const x=pairs.map(p=>p[0]),y=pairs.map(p=>p[1]);
+ boxFit([Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)])
+}
+export function focusBox([x,y,u,v]){boxFit([x-45,y-45,u+45,v+45]);draw()}
+export function fit(){if(s.view==='wave')waveReset();else delete views[s.view];draw()}
+export function zoom(f,x=W/2,y=H/2){
+ if(s.view==='wave'&&plot){
+  const p=clamp((x-plot.x)/plot.w,0,1),span=clamp(wave.span/f,plot.max/300,plot.max);
+  wave.lo=clamp(wave.lo+(wave.span-span)*p,0,plot.max-span);wave.span=span;
+ }else if(z){
+  const [a,b]=world(x,y);z.k=clamp(z.k*f,.02,layout()?24:15);
+  const [u,v]=world(x,y);z.x+=a-u;z.y+=b-v
+ }
+ draw()
+}
+function grid(){
+ let pitch=z.k*unit();while(pitch<8)pitch*=5;
+ return '<defs><pattern id="grid" x="'+X(0)+'" y="'+Y(0)+'" width="'+pitch+'" height="'+pitch+'" patternUnits="userSpaceOnUse">'+dot(1,1,1,'#304056')+'</pattern></defs>'+rect(0,0,W,H,'url(#grid)')
+}
+const chosen=(key,i)=>s.sel?.key===key&&s.sel.i===i;
+function hit(key,i,x,y,u,v){hits.push({x:Math.min(x,u),y:Math.min(y,v),u:Math.max(x,u),v:Math.max(y,v),key,i})}
+function pick([x,y],cycle){
+ const a=hits.filter(d=>x>=d.x-4&&x<=d.u+4&&y>=d.y-4&&y<=d.v+4).reverse();
+ if(!a.length)return null;
+ const {key,i}=a[cycle?(a.findIndex(d=>chosen(d.key,d.i))+1)%a.length:0];return {key,i}
+}
+function translated(key,i,item){
+ const d=s.drag;
+ if(d?.type!=='move'||!d.delta||!chosen(key,i))return item;
+ return shift(item,key,...d.delta)
+}
+function shift(item,key,dx,dy){
+ if(key==='devices')return {...item,x:item.x+dx,y:item.y+dy};
+ const a=[...item],n=['wires','rects'].includes(key)?4:2;
+ for(let j=a.length-n;j<a.length;j+=2){a[j]+=dx;a[j+1]+=dy}
+ return a
+}
+function mos({x,y,kind,w,l},i){
+ const p=kind==='pmos',color=chosen('devices',i)?'#ffed76':p?'#bcabff':'#71baff';
+ const k=z.k,sz=clamp(10*k,11,17);
+ hit('devices',i,X(x-19),Y(y-24),X(x+23),Y(y+24));
+ const spec='W '+w+'  L '+l;
+ let b='<g transform="translate('+X(x)+' '+Y(y)+') scale('+k+')" fill="none" stroke="'+color+'" stroke-width="'+clamp(2.3/k,1.1,3.3)+'" stroke-linejoin="round">'+
+ '<path d="M20 -30V-16H0V16H20V30 M0 0H20 M-6 -15V15 M-20 0H'+(p?-14:-6)+'"/>'+
+ (p?'<circle cx="-10" cy="0" r="4"/>':'')+
+ '<path fill="'+color+'" stroke="none" d="'+(p?'M14 0L6 -4V4Z':'M4 0L12 -4V4Z')+'"/></g>';
+ for(const [dx,dy] of [[20,30],[20,-30],[-20,0],[20,0]])b+=dot(X(x+dx),Y(y+dy),3.2,color);
+ if(k>.32){
+  b+=text(X(x+29),Y(y-9),'M'+(i+1)+'  '+kind.toUpperCase(),color,sz);
+  b+=text(X(x+29),Y(y+10),spec,'#c4d4e7',sz-1)
+ }
+ return b
+}
+function circuit(){
+ const c=s.cell;let b='';const joins={};
+ c.wires.forEach((w,i)=>{
+  const [x,y,u,v]=translated('wires',i,w);
+  b+=line(X(x),Y(y),X(u),Y(v),chosen('wires',i)?amber:teal,chosen('wires',i)?4:2.1);
+  hit('wires',i,X(x),Y(y),X(u),Y(v));
+  for(const p of [[x,y],[u,v]])joins[p]=(joins[p]||0)+1
+ });
+ for(const [k,n] of Object.entries(joins))if(n>2){const [x,y]=k.split(',').map(Number);b+=dot(X(x),Y(y),4.1,teal)}
+ c.devices.forEach((d,i)=>b+=mos(translated('devices',i,d),i));
+ c.pins.forEach((pin,i)=>{
+  const [name,x,y]=translated('pins',i,pin),supply=['VDD','VSS'].includes(name),right=name==='OUT',a=X(x),t=Y(y);
+  const col=chosen('pins',i)?amber:white;
+  if(supply){
+   b+=line(a-14,t,a+14,t,col,2.7)+text(a,t+(name==='VSS'?23:-12),name,col,15,'middle');
+   if(name==='VSS')b+=line(a-8,t+5,a+8,t+5,col,2);
+  }else{
+   const sign=right?1:-1;
+   b+=dot(a,t,4,col)+text(a+sign*12,t+5,name,col,15,right?'start':'end')
+  }
+  hit('pins',i,a-(right?6:33),t-8,a+(right?42:10),t+8)
+ });
+ if(s.tool==='wire'&&s.preview&&s.start)for(const [x,y,u,v] of route(s.start,s.preview))b+=line(X(x),Y(y),X(u),Y(v),amber,2,'stroke-dasharray="6 4"');
+ return b
+}
+function physical(){
+ const c=s.cell;let b='';
+ const order=Object.keys(colors);
+ c.rects.map((r,i)=>[r,i]).sort((a,b)=>order.indexOf(a[0][0])-order.indexOf(b[0][0])).forEach(([r,i])=>{
+  const [layer,x,y,u,v]=translated('rects',i,r);
+  const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k,col=colors[layer],contact=order.indexOf(layer)>=9;
+  hit('rects',i,a,t,a+w,t+h);
+  b+=rect(a,t,w,h,col,chosen('rects',i)?'#fff':col,'fill-opacity="'+(contact?.85:layer==='nwell'?.12:.45)+'" stroke-width="'+(chosen('rects',i)?3:1.2)+'"'+(layer==='nwell'?' stroke-dasharray="6 3"':''));
+  if(contact)b+=line(a,t,a+w,t+h,'#1c354c',1.2)+line(a+w,t,a,t+h,'#1c354c',1.2)
+ });
+ c.labels.forEach((p,i)=>{
+  const [name,,x,y]=translated('labels',i,p),a=X(x),t=Y(y),col=chosen('labels',i)?amber:white;
+  hit('labels',i,a-18,t-10,a+18,t+10);
+  b+=rect(a-18,t-10,36,20,'#101c30',col,'rx="3"')+text(a,t+4,name,col,12,'middle')
+ });
+ const drag=s.drag;
+ if(drag?.type==='rect'&&s.preview){
+  const [x,y]=drag.start,[u,v]=s.preview;
+  b+=rect(Math.min(X(x),X(u)),Math.min(Y(y),Y(v)),Math.abs(X(x)-X(u)),Math.abs(Y(y)-Y(v)),colors[s.layer],white,'fill-opacity=".4"')
+ }
+ for(const {box:[x,y,u,v]} of ui.results().drc?.issues||[]){
+  b+=rect(X(x)-3,Y(v)-3,(u-x)*z.k+6,(v-y)*z.k+6,red,red,'fill-opacity=".26" stroke-width="2.5" stroke-dasharray="5 2"')
+ }
+ const dist=[1,2,5,10,20,50,100,200,500,1000].find(v=>v*z.k>45)||1000;
+ return b+line(23,H-24,23+dist*z.k,H-24,white,2)+text(23,H-33,dist/100+' µm',white,12)
+}
+function wavePlot(){
+ const data=ui.results().sim?.[s.mode];
+ if(!data){
+  plot=null;$('scale').textContent='—';
+  return text(W/2,H/2,'시뮬레이션을 실행하면 파형이 표시됩니다.','#b0c5dc',14,'middle')
+ }
+ const max=data.at(-1)[0],v=s.cell.test.vdd;
+ wave.span??=max;wave.lo??=0;
+ const x=60,y=32,w=W-92,h=H-105,hi=wave.lo+wave.span;
+ const low=Math.min(-.08,...data.map(d=>d[2])),high=Math.max(v+.08,...data.map(d=>d[2]));
+ const tx=t=>x+w*(t-wave.lo)/wave.span,ty=a=>y+h*(high-a)/(high-low),label=s.mode==='dc'?'VIN (V)':'Time (ns)';
+ plot={x,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
+ let b='<defs><clipPath id="frame">'+rect(x,y,w,h,'white')+'</clipPath></defs>'+text(16,20,'V','#acc4df')+text(x+w/2,H-21,label,'#acc4df',13,'middle');
+ for(let i=0;i<=6;i++){
+  const a=v*i/6;b+=line(x,ty(a),x+w,ty(a),'#314051',1)+text(x-11,ty(a)+4,a.toFixed(2),'#acc4df',12,'end')
+ }
+ const n=w>490?9:5;
+ for(let i=0;i<=n;i++){
+  const t=wave.lo+wave.span*i/n;b+=line(tx(t),y,tx(t),y+h,'#314051',1)+text(tx(t),y+h+21,t.toFixed(wave.span<.3?3:2),'#acc4df',12,'middle')
+ }
+ b+='<g clip-path="url(#frame)">';
+ const a=Math.max(0,data.findIndex(d=>d[0]>=wave.lo)-1),u=data.findIndex(d=>d[0]>hi);
+ const visible=data.slice(a,u<0?undefined:u+1);
+ for(const k of [1,2]){
+  const points=visible.map(d=>tx(d[0]).toFixed(2)+','+ty(d[k]).toFixed(2)).join(' ');
+  b+='<polyline points="'+points+'" fill="none" stroke="'+(k===1?teal:amber)+'" stroke-width="2.2"/>'
+ }
+ b+='</g>';
+ for(const t of [wave.mark,wave.cursor]){
+  if(t==null||t<wave.lo||t>hi)continue;
+  const row=visible.reduce((p,d)=>Math.abs(d[0]-t)<Math.abs(p[0]-t)?d:p);
+  b+=line(tx(row[0]),y,tx(row[0]),y+h,white,1,'stroke-dasharray="4 4"')+dot(tx(row[0]),ty(row[1]),4,teal)+dot(tx(row[0]),ty(row[2]),4,amber);
+  const txt=row[0].toFixed(4)+(s.mode==='dc'?' V':' ns');
+  $('pos').textContent=txt;
+  if($('sample'))$('sample').innerHTML='<hr><b>'+txt+'</b><p>IN　'+row[1].toFixed(4)+' V<br>OUT '+row[2].toFixed(4)+' V</p>'+(wave.mark!=null?'Δ '+Math.abs(t-wave.mark).toFixed(4)+(s.mode==='dc'?' V':' ns'):'')
+ }
+ return b
+}
+export function draw(){
+ if(!s?.cell||s.view==='report')return;
+ W=svg.clientWidth;H=svg.clientHeight;if(!W||!H)return;
+ if(s.view==='wave'){svg.innerHTML=wavePlot();return}
+ z=views[s.view];if(!z)fitCell();hits=[];
+ let b=grid()+(layout()?physical():circuit());
+ if(s.preview&&!['pan','select'].includes(s.tool)){
+  const [x,y]=s.preview;b+=dot(X(x),Y(y),4,amber)
+ }
+ $('scale').textContent=Math.round(z.k/z.base*100)+'%';svg.innerHTML=b
+}
+function route([x,y],[u,v]){
+ const [a,b]=s.reverse?[x,v]:[u,y];
+ return [[x,y,a,b],[a,b,u,v]].filter(([x,y,u,v])=>x!==u||y!==v)
+}
+function splitWires(c){
+ // A T-junction is a connection. Two crossing segments with no endpoint remain separate.
+ const points=c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]]).concat(c.pins.map(a=>a.slice(-2)),
+  c.devices.flatMap(({x,y})=>[[x-20,y],[x+20,y],[x+20,y-30],[x+20,y+30]]));
+ const parts=new Map();
+ for(const [x,y,u,v] of c.wires){
+  const p=points.filter(([a,b])=>a>=Math.min(x,u)&&a<=Math.max(x,u)&&b>=Math.min(y,v)&&b<=Math.max(y,v)).sort(([a,b],[m,n])=>a-m||b-n);
+  p.slice(1).forEach((q,i)=>{if(!same(q,p[i])){const w=p[i].concat(q);parts.set(w.join(),w)}})
+ }
+ c.wires=[...parts.values()]
+}
+function tracking(px,click){
+ if(!plot)return;
+ wave.cursor=wave.lo+clamp((px-plot.x)/plot.w,0,1)*wave.span;
+ if(click)wave.mark=wave.cursor;
+ draw()
+}
+function down(e){
+ if(s.busy||e.button===2)return;e.preventDefault();svg.focus();svg.setPointerCapture(e.pointerId);
+ const screen=xy(e);
+ if(s.view==='wave'){tracking(screen[0],true);return}
+ const p=snap(world(...screen)),[x,y]=p;s.preview=p;
+ if(s.tool==='pan'||e.button===1){s.drag={type:'pan',screen,x:z.x,y:z.y};return}
+ if(s.tool==='select'){
+  const hit=pick(screen,e.altKey);
+  s.drag=hit?{type:'move',start:p}:null;ui.selected(hit);return
+ }
+ if(s.tool==='rect'){s.drag={type:'rect',start:p};return}
+ if(s.tool==='wire'){
+  if(!s.start){s.start=p;draw();return}
+  const segments=route(s.start,p);s.start=null;
+  ui.change(c=>{c.wires.push(...segments);splitWires(c)});return
+ }
+ if(['pmos','nmos'].includes(s.tool)){
+  ui.change(c=>{c.devices.push({kind:s.tool,x,y,w:s.tool==='pmos'?2:1,l:.15});splitWires(c)},{key:'devices',i:s.cell.devices.length});
+  ui.tool('select');return
+ }
+ const key=layout()?'labels':'pins';
+ if(s.cell[key].some(a=>a[0]===s.port)){ui.toast(s.port+' 핀이 이미 있습니다. 선택 도구로 옮기세요.');return}
+ ui.change(c=>{c[key].push(layout()?[s.port,s.layer,x,y]:[s.port,x,y]);if(!layout())splitWires(c)},{key,i:s.cell[key].length});ui.tool('select')
+}
+function move(e){
+ if(!s.cell||s.busy)return;
+ const [px,py]=xy(e);
+ if(s.view==='wave'){tracking(px,false);return}
+ const p=snap(world(px,py)),d=s.drag;
+ $('pos').textContent=layout()?p.map(v=>(v/100).toFixed(2)).join(', ')+' µm':p.join(', ');
+ if(d?.type==='pan'){
+  z.x=d.x-(px-d.screen[0])/z.k;z.y=d.y-(py-d.screen[1])/z.k*(layout()?-1:1)
+ }else if(d?.type==='move')d.delta=[p[0]-d.start[0],p[1]-d.start[1]];
+ else if(s.tool==='select'||s.tool==='pan'||same(p,s.preview))return;
+ s.preview=p;draw()
+}
+function up(e){
+ const d=s.drag;s.drag=null;
+ if(!d||d.type==='pan')return;
+ const [x,y]=d.start,[u,v]=snap(world(...xy(e)));
+ if(d.type==='rect'&&x!==u&&y!==v){
+  ui.change(c=>c.rects.push([s.layer,Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)]),{key:'rects',i:s.cell.rects.length})
+ }else if(d.type==='move'&&s.sel&&(x!==u||y!==v)){
+  const {key,i}=s.sel;
+  ui.change(c=>{c[key][i]=shift(c[key][i],key,u-x,v-y);if(!layout())splitWires(c)},key==='wires'?null:s.sel)
+ }else draw()
+}

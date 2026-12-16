@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hongik IC Lab</title>
+<link rel="icon" href="/chip.svg"><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+ <div class="brand"><img src="chip.svg" alt="">Hongik IC Lab</div>
+ <div class="crumb">Analog <span>/</span> <b id="name">inv</b><span id="changed"></span></div>
+ <div id="pdk">SKY130A</div><div class="space"></div>
+ <span id="status" role="status">연결 중</span>
+ <button id="save" title="Ctrl + S">저장</button>
+ <button id="run" class="primary" title="Ctrl + Enter">▶　전체 실행</button>
+</header>
+<main>
+ <aside id="library">
+  <div class="title">설계 셀 <div class="space"></div><button id="clone" title="현재 셀 복제">복제</button><button id="new" title="빈 셀 추가">＋</button></div>
+  <div id="cells"></div>
+  <h4>실행 및 검증</h4>
+  <div id="actions"></div>
+  <h4>결과 파일</h4>
+  <div id="files"></div>
+  <div class="space"></div>
+  <button id="help">ⓘ　사용법 · 단축키</button>
+ </aside>
+ <section id="workspace">
+  <nav>
+   <button data-view="sch">회로도</button><button data-view="wave">파형</button>
+   <button data-view="layout">레이아웃</button><button data-view="report">리포트</button>
+   <div class="space"></div><button id="undo" title="실행 취소 (Ctrl+Z)">↶</button><button id="redo" title="다시 실행 (Ctrl+Y)">↷</button>
+  </nav>
+  <div id="tools"></div>
+  <div id="board">
+   <svg id="canvas" xmlns="http://www.w3.org/2000/svg" tabindex="0"></svg>
+   <div id="zoom"><button data-zoom="out">−</button><span id="scale"></span><button data-zoom="in">＋</button><button data-zoom="fit" title="전체 보기 (F)">맞춤</button></div>
+   <div id="report" hidden><pre></pre></div>
+   <div id="progress" hidden>설계 도구 실행 중</div>
+  </div>
+  <div id="readout"><span id="hint"></span><div class="space"></div><span id="pos"></span></div>
+  <div id="summary"></div>
+ </section>
+ <aside id="inspector"></aside>
+</main>
+<dialog id="modal"><form method="dialog"><button>닫기</button></form><h2>Hongik IC Lab</h2>
+<p><b>전체 실행</b>은 현재 셀을 저장하고 Xschem → ngspice, Magic → Netgen을 실행합니다. 왼쪽 메뉴로 개별 실행도 가능합니다. 저장한 셀은 <code>studio/cells</code>, 결과는 <code>studio/results</code>에 남습니다.</p>
+<p><b>회로도</b>에서 MOS와 핀을 놓고 배선 시작점과 끝점을 클릭하세요. 꺾이는 위치는 Space로 바꿉니다. 배선 끝이 다른 배선에 닿으면 접속됩니다. 소자를 움직인 뒤 배선은 다시 연결하세요.</p>
+<p><b>파형</b>에서 휠로 확대하고 클릭으로 기준점을 고정하세요. DC 전압 전달 특성도 볼 수 있습니다. 테스트벤치는 IN에 펄스, OUT에 부하를 연결합니다. NAND의 입력 B는 0 또는 1로 설정할 수 있습니다.</p>
+<p><b>레이아웃</b>의 그리드 한 칸은 0.01 µm입니다. 오른쪽에서 레이어를 고른 뒤 드래그해 사각형을 그리세요. 포트는 선택 레이어 위를 클릭해 붙입니다. DRC 표시는 오른쪽 항목을 누르면 확대됩니다. 겹친 도형은 Alt+클릭으로 순환합니다.</p>
+<p>마우스 휠 확대 · 가운데 버튼 이동 · F 전체 보기 · Esc 선택 모드 · Delete 삭제 · Ctrl+Z 취소 · Ctrl+S 저장 · Ctrl+Enter 전체 실행</p>
+<p>평면형 SKY130A 1.8 V CMOS 교육용 편집기입니다. 생산용 검증에는 별도 사인오프가 필요합니다.</p></dialog>
+<div id="toast" hidden role="alert"></div>
+<script type="module" src="/app.js"></script>
+</body></html>

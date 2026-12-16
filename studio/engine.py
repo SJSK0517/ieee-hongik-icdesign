@@ -1,0 +1,231 @@
+"""Generate tool inputs from a restricted cell document. Never run user scripts."""
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+ROOT = Path(os.environ.get("PDK_ROOT", Path.home() / "ieee-pdk/ff08")).resolve()
+PDK = ROOT / "sky130A"
+TECH = PDK / "libs.tech"
+MAGIC = str(Path.home() / 'ieee-tools/bin/magic')
+ENV = dict(os.environ, PDK_ROOT=str(ROOT), PDK="sky130A", PDKPATH=str(PDK),
+           MAGIC_RCFILE=str(TECH / "magic/sky130A.magicrc"), LC_ALL="C.UTF-8")
+LAYERS = "nwell psubdiff nsubdiff ndiff pdiff poly locali metal1 metal2 psubdiffcont nsubdiffcont polycont ndiffc pdiffc viali via1".split()
+PORTS = {"IN":"ipin","B":"ipin","OUT":"opin","VDD":"iopin","VSS":"iopin"}
+CORNERS = ("tt","ss","ff","sf","fs")
+
+def require(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+def number(v, lo, hi):
+    require(type(v) in (int,float) and lo <= v <= hi, f"허용 범위 {lo} ~ {hi}")
+
+def coords(values, grid=1):
+    require(all(type(v) is int and abs(v) <= 20000 and v % grid == 0 for v in values),
+            "좌표 또는 그리드 오류")
+
+def validate(c):
+    require(set(c)=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
+    for k,limit in zip(("devices","wires","pins","rects","labels"),(80,600,5,1200,5)):
+        require(isinstance(c[k],list) and len(c[k]) <= limit, f"{k} 개수 초과")
+    for d in c["devices"]:
+        require(d["kind"] in ("pmos","nmos"), "소자 오류")
+        coords([d["x"],d["y"]],10)
+        number(d["w"],.42,10)
+        number(d["l"],.15,8)
+    for x,y,u,v in c["wires"]:
+        coords([x,y,u,v],10)
+        require((x==u) != (y==v),"배선은 가로 또는 세로만 지원합니다.")
+    for k in ("pins","labels"):
+        names = set()
+        for row in c[k]:
+            require(len(row)==(3 if k=="pins" else 4) and row[0] in PORTS and row[0] not in names,
+                    "핀 이름 또는 중복 오류")
+            names.add(row[0])
+            if k=="labels":
+                require(row[1] in LAYERS, "레이어 오류")
+            coords(row[-2:],10 if k=="pins" else 1)
+    for layer,x,y,u,v in c["rects"]:
+        coords([x,y,u,v])
+        require(layer in LAYERS and x<u and y<v,"도형 오류")
+    t=c["test"]
+    require(t["corner"] in CORNERS,"코너 오류")
+    require(t.get("b",1) in (0,1), "B는 0 또는 1이어야 합니다.")
+    number(t["vdd"],1.2,1.98)
+    number(t["load"],.1,1000)
+    number(t["rise"],5,500)
+
+def schematic(c):
+    lines=["v {xschem version=3.4.4 file_version=1.2}","G {}","K {}","V {}","S {}","E {}"]
+    for x,y,u,v in c["wires"]:
+        lines.append(f"N {x} {y} {u} {v} {{}}")
+    for i,d in enumerate(c["devices"],1):
+        model=d["kind"][0]+"fet_01v8"
+        w=d["w"]
+        lines.append(f"C {{sky130_fd_pr/{model}.sym}} {d['x']} {d['y']} 0 0 "
+                     f"{{name=M{i} L={d['l']} W={w} nf=1 ad={w*.29:.7g} as={w*.29:.7g} "
+                     f"pd={2*(w+.29):.7g} ps={2*(w+.29):.7g} nrd={.29/w:.7g} nrs={.29/w:.7g} "
+                     f"mult=1 model={model} spiceprefix=X}}")
+    for i,(pin,x,y) in enumerate(c["pins"],1):
+        lines.append(f"C {{devices/{PORTS[pin]}.sym}} {x} {y} 0 {int(pin in ('VDD','VSS'))} {{name=p{i} lab={pin}}}")
+    return "\n".join(lines)+"\n"
+
+def layout(c):
+    # Magic's SKY130A lambda is 0.01 um. Paint conductor planes before cuts.
+    lines=["drc off","load design","snap lambda"]
+    for layer,x,y,u,v in sorted(c["rects"],key=lambda z: LAYERS.index(z[0])):
+        lines.extend([f"box values {x} {y} {u} {v}",f"paint {layer}"])
+    for i,(pin,layer,x,y) in enumerate(c["labels"],1):
+        lines.extend([f"box values {x} {y} {x} {y}", f"label {pin} center {layer}",f"port make {i}"])
+    lines.append("""select top cell
+expand
+save design
+drc style drc(full)
+drc on
+drc check
+drc catchup
+drc count total
+foreach {reason boxes} [drc listall why] {
+    foreach b $boxes {puts "VIOLATION|$b|$reason"}
+}
+extract all
+ext2spice lvs
+ext2spice -o extracted.spice
+gds write design.gds
+puts "LAYOUT_DONE"
+quit -noprompt""")
+    return "\n".join(lines)+"\n"
+
+def invoke(work,cmd,log,stdin=None):
+    try:
+        p=subprocess.run(cmd,input=stdin or "",cwd=work,env=dict(ENV, PWD=str(work)),text=True,errors="replace",
+                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=75)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{cmd[0]} 시간 초과") from None
+    (work/log).write_text(p.stdout)
+    require(p.returncode==0,f"{cmd[0]} 종료 코드 {p.returncode}\n{p.stdout[-800:]}")
+    return p.stdout
+
+def netlist(work,c):
+    (work/"design.sch").write_text(schematic(c))
+    out=invoke(work,["xschem","--rcfile",str(TECH/"xschem/xschemrc"),"-x","-q","-n","-s",
+                     "-o",str(work),"design.sch"],"xschem.log")
+    net=(work/"design.spice").read_text()
+    require("IS MISSING" not in net and "not found" not in out.lower()
+            and "UNCONNECTED" not in net.upper() and not re.search(r"^Error:",out,re.M|re.I),
+            "미연결 단자 또는 누락된 심벌이 있습니다. Xschem 로그를 확인하세요.")
+    require(c["devices"] and len(re.findall("^XM",net,re.M))==len(c["devices"]),"소자 넷리스트 생성 실패")
+    top=net.replace("**.subckt",".subckt").replace("**.ends",".ends")
+    require(".subckt design " in top,"셀 핀을 확인하세요.")
+    (work/"schematic.spice").write_text(top)
+    return top
+
+def extract(work,c):
+    require(c["rects"],"레이아웃에 도형이 없습니다.")
+    script=layout(c)
+    (work/"layout.tcl").write_text(script)
+    out=invoke(work,[MAGIC,"-dnull","-noconsole","-rcfile",str(TECH/"magic/sky130A.magicrc")],
+               "magic.log",script)
+    count=re.search(r"Total DRC errors found: (\d+)",out)
+    require("LAYOUT_DONE" in out and 'Using technology "sky130A"' in out and count and
+            (work/"design.mag").exists(),"Magic 실행 실패. magic.log를 확인하세요.")
+    issues=[]
+    for box,reason in re.findall(r"^VIOLATION\|([^|\n]*)\|(.*)$",out,re.M):
+        issues.append({"box":[float(n)/2 for n in box.split()],"reason":reason})
+    return {"count":int(count[1]),"issues":issues[:200]}
+
+def compare(work):
+    out=invoke(work,["netgen-lvs","-batch","lvs","schematic.spice design","extracted.spice design",
+                     str(TECH/"netgen/sky130A_setup.tcl"),"compare.out"],"netgen.log")
+    report=(work/"compare.out").read_text()
+    flags=re.search(r"property errors?|mismatch|do not match|not equivalent|failed|invalid command|pin.*differ|not matching|error:",report+"\n"+out,re.I)
+    passed=("Result: Circuits match uniquely." in out and
+            "Cell pin lists are equivalent." in report and not flags)
+    detail=next((x.strip() for x in report.splitlines() if "delta=" in x),None)
+    return {"match":passed,"detail":detail or ("핀 · 연결 · 소자 속성 일치" if passed else "compare.out에서 소자와 핀을 확인하세요.")}
+
+def simulate(work,c,net):
+    t=c["test"]
+    v=t["vdd"]
+    pins=re.search(r"^\.subckt design (.+)$",net,re.M)[1].split()
+    require(set(pins) in ({"IN","OUT","VDD","VSS"},set(PORTS)), "IN, OUT, VDD, VSS 핀이 필요합니다.")
+    pulse=f"PULSE(0 {v} 1n {t['rise']}p {t['rise']}p 2n 4n)"
+    b="VB B 0 "+str(v if t.get("b",1) else 0) if "B" in pins else ""
+    subckt=re.sub(r'(?im)^\.end\s*$', '',net)
+    bench=f"""SKY130A CMOS transient and DC
+.lib {TECH}/ngspice/sky130.lib.spice {t['corner']}
+{subckt}
+XU {' '.join(pins)} design
+VSS VSS 0 0
+VDD VDD 0 {v}
+VIN IN 0 {pulse}
+{b}
+CL OUT 0 {t['load']}f
+.control
+set numdgt=10
+set wr_singlescale
+dc VIN 0 {v} {v/180:.12g}
+wrdata dc.dat v(in) v(out)
+tran 2p 9n
+write tran.raw v(in) v(out)
+wrdata tran.dat v(in) v(out)
+meas tran tphl TRIG v(in) VAL={v/2} RISE=1 TARG v(out) VAL={v/2} FALL=1
+meas tran tplh TRIG v(in) VAL={v/2} FALL=1 TARG v(out) VAL={v/2} RISE=1
+quit
+.endc
+.end
+"""
+    (work/"test.cir").write_text(bench)
+    out=invoke(work,["ngspice","-b","test.cir"],"ngspice.log")
+    def delay(k):
+        m=re.search(r"^"+k+r"\s*=\s*([-+0-9.eE]+)",out,re.M)
+        return round(float(m[1])*1e12,2) if m else None
+    def series(k,factor):
+        data=work/(k+".dat")
+        require(data.exists(),f"ngspice {k} 해석 실패. ngspice.log를 확인하세요.")
+        points=[]
+        for row in data.read_text().splitlines():
+            x,a,b=map(float,row.split())
+            points.append([round(x*factor,7),round(a,6),round(b,6)])
+        require(len(points)>1 and (k!="tran" or points[-1][0]>=8.999), "해석이 중간에 멈췄습니다.")
+        return points
+    return {"tran":series("tran",1e9),"dc":series("dc",1),"tphl":delay("tphl"),"tplh":delay("tplh")}
+
+def run(work,c,mode):
+    validate(c)
+    require(mode in ("sim","drc","lvs","all"),"실행 모드 오류")
+    results={}
+    def attempt(stage,fn):
+        try:
+            return fn()
+        except (ValueError,OSError,subprocess.SubprocessError) as e:
+            results[stage]={"error":str(e)}
+    if mode!="drc":
+        net=attempt("net",lambda:netlist(work,c))
+    if mode in ("drc","lvs","all"):
+        drc=attempt("drc",lambda:extract(work,c))
+        if drc is not None:
+            results["drc"]=drc
+    if mode in ("lvs","all"):
+        def lvs():
+            require(net and drc,"넷리스트 또는 레이아웃 추출 실패")
+            require((work/"extracted.spice").exists(),"레이아웃에서 회로를 추출할 수 없습니다.")
+            physical=(work/"extracted.spice").read_text()
+            require(set(p[0] for p in c["pins"])==set(p[0] for p in c["labels"]) and
+                    ".subckt design " in physical, "회로와 레이아웃의 핀을 확인하세요.")
+            return compare(work)
+        value=attempt("lvs",lvs)
+        if value:
+            results["lvs"]=value
+    if mode in ("sim","all"):
+        if net:
+            s=attempt("sim",lambda:simulate(work,c,net))
+            if s:
+                results["sim"]=s
+        else:
+            results["sim"]=results["net"]
+    return results

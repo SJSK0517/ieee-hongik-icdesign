@@ -1,0 +1,151 @@
+"""Loopback-only UI for the Hongik IC lab."""
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import engine
+
+ROOT=engine.BASE
+CELLS=ROOT/"cells"
+RUNS=ROOT/"results"
+PORT=8766
+HOST=f"127.0.0.1:{PORT}"
+URL=f"http://{HOST}"
+LOCK=threading.Lock()
+EXPORTS={"design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
+         "test.cir","tran.raw","dc.dat","tran.dat","xschem.log","ngspice.log",
+         "magic.log","netgen.log","compare.out","layout.tcl"}
+NAME=r"[A-Za-z][A-Za-z0-9_]{0,31}"
+
+def encode(data):
+    return json.dumps(data,ensure_ascii=False,allow_nan=False).encode()
+
+def store(path,data):
+    raw=json.dumps(data,indent=2,ensure_ascii=False,allow_nan=False)+"\n"
+    tmp=path.with_suffix(".json.tmp")
+    tmp.write_text(raw)
+    tmp.replace(path)
+
+def revision(c):
+    return hashlib.sha256(encode(c)).hexdigest()
+
+def read(path):
+    return json.loads(path.read_text())
+
+def process(action,body):
+    name=body["name"]
+    engine.require(re.fullmatch(NAME,name),"셀 이름은 영어로 시작하는 영문·숫자·밑줄 1~32자입니다.")
+    path=CELLS/(name+".json")
+    folder=RUNS/name
+    if action=="save":
+        cell=body["cell"]
+        engine.validate(cell)
+        if path.exists():
+            engine.require(body.get("revision")==revision(read(path)),
+                           "같은 이름이 있거나 다른 창에서 변경한 셀입니다. 다른 이름으로 복제하세요.")
+        else:
+            engine.require(not body.get("revision"),"원본 셀이 없습니다.")
+        store(path,cell)
+    cell=read(path)
+    engine.validate(cell)
+    rev=revision(cell)
+    state=folder/"status.json"
+    result={}
+    if state.is_file():
+        saved=read(state)
+        if saved["revision"]==rev:
+            result=saved["results"]
+    if action=="run":
+        engine.require(rev==body["revision"],"파일이 변경되었습니다. 셀을 다시 여세요.")
+        with tempfile.TemporaryDirectory(prefix="hongik_ic_") as temp:
+            work=Path(temp)
+            current=engine.run(work,cell,body["mode"])
+            folder.mkdir(parents=True,exist_ok=True)
+            if not result:
+                for file in EXPORTS:
+                    (folder/file).unlink(missing_ok=True)
+            if "net" not in current and body["mode"]!="drc":
+                result.pop("net",None)
+            result.update(current)
+            state.unlink(missing_ok=True)
+            for file in EXPORTS:
+                if (work/file).is_file():
+                    shutil.copyfile(work/file,folder/file)
+            store(state,{"revision":rev,"results":result})
+    files=sorted(file for file in EXPORTS if result and (folder/file).is_file())
+    return {"name":name,"cell":cell,"revision":rev,"results":result,"files":files,
+            "cells":sorted(p.stem for p in CELLS.glob("*.json") if re.fullmatch(NAME,p.stem))}
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self,data,mime="application/json",status=200,file=None):
+        self.send_response(status)
+        self.send_header("Content-Type",mime)
+        self.send_header("Content-Length",str(len(data)))
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Security-Policy","default-src 'self'; frame-ancestors 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'")
+        if file:
+            self.send_header("Content-Disposition",f'attachment; filename="{file}"')
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        if self.headers.get("Host")!=HOST:
+            return self.send_error(403)
+        if self.path=="/health":
+            return self.reply(b"Hongik-IC","text/plain")
+        path="/index.html" if self.path=="/" else self.path
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/chip.svg"):
+            return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
+        m=re.fullmatch(rf"/(download|view)/({NAME})/([a-z.]+[a-z0-9]*)",path)
+        if m and m[3] in EXPORTS:
+            file=RUNS/m[2]/m[3]
+            if file.is_file():
+                if m[1]=="download":
+                    return self.reply(file.read_bytes(),"application/octet-stream",file=m[3])
+                if file.suffix not in (".raw",".gds"):
+                    return self.reply(file.read_bytes(),"text/plain; charset=utf-8")
+        self.send_error(404)
+    def do_POST(self):
+        if self.headers.get("Host")!=HOST or self.headers.get("Origin")!=URL or \
+           self.headers.get_content_type()!="application/json":
+            return self.send_error(403)
+        try:
+            action=self.path.removeprefix("/api/")
+            engine.require(action in ("open","save","run"),"잘못된 요청")
+            size=int(self.headers["Content-Length"])
+            engine.require(0<size<=250000,"요청 크기 오류")
+            body=json.loads(self.rfile.read(size))
+            with LOCK:
+                data=encode(process(action,body))
+            self.reply(data)
+        except (ValueError,KeyError,TypeError,IndexError,OSError) as e:
+            self.reply(encode({"error":str(e)}),status=400)
+
+if __name__=="__main__":
+    if "--open" in sys.argv:
+        import subprocess
+        import urllib.request
+        try:
+            with urllib.request.urlopen(URL+"/health",timeout=2) as r:
+                if r.read(32)==b"Hongik-IC":
+                    subprocess.run(["cmd.exe","/c","start","",URL],check=True)
+                    sys.exit(0)
+        except OSError:
+            pass
+    with ThreadingHTTPServer(("127.0.0.1",PORT),Handler) as server:
+        print(f"Hongik IC Lab   {URL}   |   Ctrl+C to stop",flush=True)
+        if "--open" in sys.argv:
+            import subprocess
+            subprocess.Popen(["cmd.exe","/c","start","",URL])
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
