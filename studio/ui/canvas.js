@@ -71,15 +71,15 @@ function translated(key,i,item){
 }
 function mos({x,y,kind,w,l},i){
  const p=kind==='pmos',color=chosen('devices',i)?'#ffed76':p?'#bcabff':'#71baff';
- const k=z.k,sz=clamp(10*k,11,17);
+ const k=z.k,sz=clamp(10*k,10,17);
  hit('devices',i,X(x-19),Y(y-24),X(x+23),Y(y+24));
  const spec='W '+w+'  L '+l;
  let b='<g transform="translate('+X(x)+' '+Y(y)+') scale('+k+')" fill="none" stroke="'+color+'" stroke-width="'+clamp(2.3/k,1.1,3.3)+'" stroke-linejoin="round">'+
  '<path d="M20 -30V-16H0V16H20V30 M0 0H20 M-6 -15V15 M-20 0H'+(p?-14:-6)+'"/>'+
  (p?'<circle cx="-10" cy="0" r="4"/>':'')+
  '<path fill="'+color+'" stroke="none" d="'+(p?'M14 0L6 -4V4Z':'M4 0L12 -4V4Z')+'"/></g>';
- for(const [dx,dy] of [[20,30],[20,-30],[-20,0],[20,0]])b+=dot(X(x+dx),Y(y+dy),3.2,color);
- if(k>.32){
+ for(const [dx,dy] of [[20,30],[20,-30],[-20,0],[20,0]])b+=dot(X(x+dx),Y(y+dy),clamp(3.2*k,1,3.2),color);
+ if(k>.64){
   b+=text(X(x+29),Y(y-9),'M'+(i+1)+'  '+kind.toUpperCase(),color,sz);
   b+=text(X(x+29),Y(y+10),spec,'#c4d4e7',sz-1)
  }
@@ -89,11 +89,11 @@ function circuit(){
  const c=s.cell;let b='';const joins={};
  c.wires.forEach((w,i)=>{
   const [x,y,u,v]=translated('wires',i,w);
-  b+=line(X(x),Y(y),X(u),Y(v),chosen('wires',i)?amber:teal,chosen('wires',i)?4:2.1);
+  b+=line(X(x),Y(y),X(u),Y(v),chosen('wires',i)?amber:teal,chosen('wires',i)?4:clamp(z.k*2.4,.9,2.1));
   hit('wires',i,X(x),Y(y),X(u),Y(v));
   for(const p of [[x,y],[u,v]])joins[p]=(joins[p]||0)+1
  });
- for(const [k,n] of Object.entries(joins))if(n>2){const [x,y]=k.split(',').map(Number);b+=dot(X(x),Y(y),4.1,teal)}
+ for(const [k,n] of Object.entries(joins))if(n>2){const [x,y]=k.split(',').map(Number);b+=dot(X(x),Y(y),clamp(4.1*z.k,1.8,4.1),teal)}
  c.devices.forEach((d,i)=>b+=mos(translated('devices',i,d),i));
  c.pins.forEach((pin,i)=>{
   const item=translated('pins',i,pin),name=item[0],[x,y]=item.slice(-2),role=roleOf(item,c);
@@ -104,7 +104,8 @@ function circuit(){
    if(role==='ground')b+=line(a-8,t+5,a+8,t+5,col,2);
   }else{
    const sign=right?1:-1;
-   b+=dot(a,t,4,col)+text(a+sign*12,t+5,name,col,15,right?'start':'end')
+   const compact=z.k<.62;
+   b+=dot(a,t,compact?2.5:4,col)+text(a+sign*(compact?5:12),t+(compact?-6:5),name,col,compact?11:15,right?'start':'end')
   }
   const w=12+name.length*9;
   if(supply)hit('pins',i,a-w/2,t-(role==='ground'?5:26),a+w/2,t+(role==='ground'?26:5));
@@ -140,7 +141,92 @@ function physical(){
  const dist=[1,2,5,10,20,50,100,200,500,1000].find(v=>v*z.k>45)||1000;
  return b+line(23,H-24,23+dist*z.k,H-24,white,2)+text(23,H-33,dist/100+' µm',white,12)
 }
+export function focusEdge(time){
+ if(!plot)return;
+ wave.lo=Math.max(0,time-.65);
+ wave.span=Math.min(4.2,plot.max-wave.lo);
+ wave.cursor=time;wave.mark=time;draw();
+}
+function lanes(sim){
+ const data=sim.tran,check=sim.check,max=data.at(-1)[0],v=s.cell.test.vdd;
+ const channels=[[3,'clock','#b9a3ff']];
+ if(check.bench==='tg')channels.push([4,'clock_b','#72b6ff']);
+ channels.push([1,'pulse',teal],[2,'probe',amber]);
+ wave.span??=max;wave.lo??=0;
+ const left=W<600?48:72,w=W-left-19,top=42,h=(H-top-71)/channels.length;
+ const hi=wave.lo+wave.span,tx=t=>left+w*(t-wave.lo)/wave.span;
+ plot={x:left,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
+ const start=Math.max(0,data.findIndex(d=>d[0]>=wave.lo)-1);
+ const last=data.findIndex(d=>d[0]>hi);
+ const visible=data.slice(start,last<0?undefined:last+1);
+ const label=role=>sim.signals[role];
+ const ty=(i,value)=>top+i*h+h*(.82-.64*value/v);
+ const endY=top+h*channels.length;
+ let b='<defs><clipPath id="lanes">'+rect(left,top,w,endY-top,'white')+'</clipPath></defs>';
+ for(let i=0;i<channels.length;i++){
+  const [col,role,color]=channels[i],name=label(role);
+  b+=rect(left,top+i*h,w,h,i%2?'#101a27':'#142233');
+  b+=text(left-8,ty(i,v)+4,v+'V','#8da4ba',10,'end');
+  b+=text(left-8,ty(i,0)+4,'0','#8da4ba',10,'end');
+  b+=text(left-8,ty(i,v/2)+4,name.length>6?name.slice(0,5)+'…':name,color,12,'end');
+  for(const level of [0,v])b+=line(left,ty(i,level),left+w,ty(i,level),'#2e4053',1)
+ }
+ const ticks=w<480?5:10;
+ for(let i=0;i<=ticks;i++){
+  const t=wave.lo+wave.span*i/ticks;
+  b+=line(tx(t),top,tx(t),endY,'#304254',1);
+  b+=text(tx(t),endY+18,t.toFixed(wave.span<1?3:2),'#afc3dc',11,'middle')
+ }
+ b+=text(left+w/2,H-20,'Time (ns)','#afc3dc',12,'middle');
+ check.edges.forEach((edge,i)=>{
+  const a=Math.max(wave.lo,edge),z=Math.min(hi,edge+2);
+  if(z>a)b+=rect(tx(a),top,tx(z)-tx(a),endY-top,'#9483fa','none','fill-opacity=".07"');
+  if(edge<wave.lo||edge>hi)return;
+  const good=check.stable[i]&&!check.unexpected.includes(i+1)&&check.samples.slice(3*i,3*i+3).every(p=>p.actual!==null&&p.actual===p.expected);
+  const color=good?'#bcadff':red;
+  b+=line(tx(edge),top-9,tx(edge),endY,color,1.2,'stroke-dasharray="4 5"');
+  const a0=check.samples[3*i];
+  const tag=check.bench==='dff'?'↑ '+(a0.expected??'?'):'↑ '+(i+1);
+  b+=text(tx(edge),top-17,tag,color,13,'middle')
+ });
+ b+='<g clip-path="url(#lanes)">';
+ channels.forEach(([col,role,color],i)=>{
+  // Keep both extrema per pixel so narrow glitches survive zooming out.
+  const points=[];
+  for(let j=0;j<visible.length;){
+   const bucket=Math.floor(tx(visible[j][0])*2);
+   let lo=j,high=j;
+   do{
+    if(visible[j][col]<visible[lo][col])lo=j;
+    if(visible[j][col]>visible[high][col])high=j;
+    j++
+   }while(j<visible.length&&Math.floor(tx(visible[j][0])*2)===bucket);
+   for(const k of lo===high?[lo]:[Math.min(lo,high),Math.max(lo,high)]){
+    points.push(tx(visible[k][0]).toFixed(2)+','+ty(i,visible[k][col]).toFixed(2))
+   }
+  }
+  b+='<polyline points="'+points.join(' ')+'" stroke="'+color+'" fill="none" stroke-linejoin="round" stroke-width="2"/>'
+ });
+ b+='</g>';
+ for(const t of [wave.mark,wave.cursor]){
+  if(t==null||t<wave.lo||t>hi)continue;
+  const row=visible.reduce((p,d)=>Math.abs(d[0]-t)<Math.abs(p[0]-t)?d:p);
+  const px=tx(row[0]);
+  b+=line(px,top,px,endY,white,1,'stroke-dasharray="3 3"');
+  let html='<b>'+row[0].toFixed(4)+' ns</b>';
+  channels.forEach(([col,role,color],i)=>{
+   b+=dot(px,ty(i,row[col]),3.6,color);
+   html+='<div class="field">'+label(role)+'<b>'+row[col].toFixed(4)+' V</b></div>'
+  });
+  if(wave.mark!=null)html+='Δ '+Math.abs(t-wave.mark).toFixed(4)+' ns';
+  if($('sample'))$('sample').innerHTML=html;
+  $('pos').textContent=row[0].toFixed(4)+' ns'
+ }
+ return b
+}
 function wavePlot(){
+ const sim=ui.results().sim;
+ if(sim?.check)return lanes(sim);
  const data=ui.results().sim?.[s.mode];
  if(!data){
   plot=null;$('scale').textContent='—';

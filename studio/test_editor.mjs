@@ -33,6 +33,19 @@ test('pin copies beyond five have unique names and no duplicate stimulus',()=>{
   assert.deepEqual(c.pins.map(p=>roleOf(p,c)),['high','out','power','ground','high','out','pulse','probe']);
 });
 
+test('TG clocks stay independent through rename, copy and reassignment',()=>{
+  const c=JSON.parse(readFileSync(new URL('./cells/tg.json',import.meta.url)));
+  rename(c,'pins',2,'GATE');
+  rename(c,'labels',3,'GATE_B');
+  assert.deepEqual(c.pins.slice(2,4).map(p=>p.slice(0,2)),[['GATE','clock'],['GATE_B','clock_b']]);
+  const clip=clipboard(c,[ref('pins',2),ref('pins',3)],'sch');
+  paste(c,clip,400,0);
+  assert.deepEqual(c.pins.slice(-2).map(p=>p[1]),['high','high']);
+  assignRole(c,6,'clock');
+  assignRole(c,7,'clock_b');
+  assert.deepEqual(c.pins.map(p=>roleOf(p,c)),['pulse','probe','high','high','power','ground','clock','clock_b']);
+});
+
 test('copy preserves group offsets and does not alter source geometry',()=>{
   const c=cell(),before=structuredClone(c);
   const clip=clipboard(c,[ref('rects',0),ref('rects',2),ref('labels',0)],'layout');

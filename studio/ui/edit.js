@@ -1,6 +1,6 @@
 // Pin and geometry operations shared by the inspector, canvas and keyboard.
 export const roles = {
-  pulse:'입력 · 펄스', high:'입력 · 1', low:'입력 · 0',
+  pulse:'입력 · 펄스', clock:'클럭 · EN', clock_b:'반전 클럭', high:'입력 · 1', low:'입력 · 0',
   probe:'출력 · 측정', out:'출력', io:'양방향', power:'전원', ground:'접지'
 };
 export const pinName = /^[a-z][a-z0-9_]{0,63}$/i;
@@ -30,8 +30,8 @@ export function assignRole(c,index,role) {
   // The bench drives one pulse and probes one output. Preserve other pins.
   c.pins=c.pins.map((p,i)=>{
     if(i===index)return [p[0],role,...p.slice(-2)];
-    if((role==='pulse'||role==='probe') && roleOf(p,c)===role)
-      return [p[0],role==='pulse'?'high':'out',...p.slice(-2)];
+    if(['pulse','probe','clock','clock_b'].includes(role) && roleOf(p,c)===role)
+      return [p[0],role==='probe'?'out':'high',...p.slice(-2)];
     return p;
   });
 }
@@ -106,8 +106,8 @@ export function paste(c,clip,dx,dy) {
   for(const {key,item} of clip.parts){
     const copy=shift(item,key,dx,dy);
     if(key==='pins'||key==='labels')copy[0]=newName(c[key],copy[0]);
-    if(key==='pins' && ['pulse','probe'].includes(copy[1]) && c.pins.some(p=>roleOf(p,c)===copy[1]))
-      copy[1]=copy[1]==='pulse'?'high':'out';
+    if(key==='pins' && ['pulse','probe','clock','clock_b'].includes(copy[1]) && c.pins.some(p=>roleOf(p,c)===copy[1]))
+      copy[1]=copy[1]==='probe'?'out':'high';
     selection.push({key,i:c[key].push(copy)-1});
   }
   return selection;

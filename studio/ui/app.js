@@ -1,8 +1,14 @@
 import {roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
-import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox} from './canvas.js';
+import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const titles={sim:'시뮬레이션',drc:'DRC',lvs:'LVS'};
+const benches={dc:'DC + 과도',tg:'TG',d_latch:'D 래치',dff:'DFF ↑'};
+const description={
+ tg:'EN이 1이면 A가 Y로 전달됩니다. EN이 0이면 경로가 끊기고 부하 커패시터에 전하가 남습니다.',
+ d_latch:'CLK가 1일 때 D를 따라가고, 0일 때 피드백으로 값을 유지합니다.',
+ dff:'마스터는 CLK가 낮을 때 열리고 슬레이브는 높을 때 열립니다. 첫 상승 에지부터 Q를 확인하세요.'
+};
 const engines={sim:'ngspice',drc:'Magic',lvs:'Netgen'};
 const hints={select:'Shift 다중 선택 · 빈 곳 드래그 영역 선택 · C 복사 · S 늘이기',
  copy:'복사할 대상을 클릭하고 새 위치를 클릭하세요.',paste:'복사본을 놓을 위치를 클릭하세요. · Esc 취소',
@@ -22,7 +28,7 @@ async function api(action,data){
 }
 function apply(data,changed=false){
  Object.assign(s,data);s.saved=JSON.stringify(s.cell);
- if(changed){s.history=[];s.future=[];s.view='sch';s.log='';s.tool='select';s.sel=null;reset()}
+ if(changed){s.mode='tran';s.history=[];s.future=[];s.view='sch';s.log='';s.tool='select';s.sel=null;reset()}
  if(!s.files.includes(s.log))s.log=s.files.includes('compare.out')?'compare.out':s.files[0]||'';
 }
 async function wait(fn,msg='저장 중'){
@@ -32,14 +38,14 @@ async function wait(fn,msg='저장 중'){
  try{await fn()}catch(e){toast(e.message)}
  finally{s.busy=false;$('progress').hidden=true;document.querySelectorAll('main,header').forEach(el=>el.inert=false);if(s.cell)render()}
 }
-function openCell(name){
+function openCell(name,initialView){
  if(s.cell&&dirty()&&!confirm('저장하지 않은 변경을 버리고 셀을 열까요?'))return;
- wait(async()=>{apply(await api('open',{name}),true);$('inspector').scrollTop=0},'셀 여는 중')
+ wait(async()=>{apply(await api('open',{name}),true);if(initialView==='wave'&&s.results.sim?.tran)s.view='wave';$('inspector').scrollTop=0},'셀 여는 중')
 }
 function copyCell(blank){
  const name=prompt(blank?'새 셀 이름':'복제할 셀 이름',blank?'cell1':s.name+'_copy');if(!name)return;
  if(blank&&dirty()&&!confirm('저장하지 않은 변경을 버릴까요?'))return;
- const cell=blank?{devices:[],pins:[],wires:[],labels:[],rects:[],test:s.cell.test}:s.cell;
+ const cell=blank?{devices:[],pins:[],wires:[],labels:[],rects:[],test:{...s.cell.test,bench:"dc"}}:s.cell;
  wait(async()=>apply(await api('save',{name,cell}),true))
 }
 async function save(){
@@ -143,6 +149,7 @@ function badge(k){
  const r=results()[k];
  if(!r)return ['—',''];
  if(r.error)return ['ERROR','bad'];
+ if(k==='sim'&&r.check)return r.check.passed?['PASS','good']:['FAIL','bad'];
  if(k==='sim')return ['DONE','good'];
  if(k==='drc')return r.count?[r.count+' ERR','bad']:['PASS','good'];
  return r.match?['PASS','good']:['FAIL','bad']
@@ -176,7 +183,10 @@ function toolbar(){
   }
   loadReport()
  }else if(wave){
-  t=btn('tran','과도 해석',s.mode==='tran')+btn('dc','DC 스윕',s.mode==='dc')+'<div class="space"></div><b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>　<b style="color:#ffbd68">━ '+esc(signalName('probe'))+'</b>'
+  if(s.cell.test.bench && s.cell.test.bench!=='dc'){
+   s.mode='tran';
+   t=btn('tran','과도 해석',true)+'<b>'+benches[s.cell.test.bench]+' · 21.5 ns</b><div class="space"></div><button data-zoom="fit">전체 구간</button>'
+  }else t=btn('tran','과도 해석',s.mode==='tran')+btn('dc','DC 스윕',s.mode==='dc')+'<div class="space"></div><b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>　<b style="color:#ffbd68">━ '+esc(signalName('probe'))+'</b>'
  }else{
   const list=layout?{select:'선택',pan:'이동',rect:'사각형',label:'포트'}:{select:'선택',pan:'이동',wire:'배선',pmos:'PMOS',nmos:'NMOS',pin:'핀'};
   for(const [k,v] of Object.entries(list))t+=btn(k,v,s.tool===k);
@@ -232,14 +242,31 @@ function properties(){
  }
  return html+actions
 }
+function checkedWave(check){
+ const isFF=check.bench==='dff';
+ const badge='<b class="badge '+(check.passed?'good':'bad')+'">'+(check.passed?'PASS':'FAIL')+'</b>';
+ const values=check.edges.map((t,i)=>{
+  const [a,b,c]=check.samples.slice(i*3,i*3+3);
+  const good=[a,b,c].every(x=>x.actual!=null&&x.actual===x.expected)&&check.stable[i]&&!check.unexpected.includes(i+1);
+  const value=x=>x==null?'?':x;
+  return '<button data-edge="'+t+'" class="edge-row '+(good?'':'miss')+'" title="이 구간 확대"><span>'+t.toFixed(3)+'</span><b>'+value(a.expected)+'</b><b>'+value(a.actual)+'</b><b>'+value(c.actual)+'</b></button>'
+ }).join('');
+ const timing=isFF?info('CLK → Q ↑',delay(check.risePs[0]))+info('CLK → Q ↓',delay(check.fallPs[0]))+note('첫 상승 에지는 제외 · 50% VDD 기준'):'';
+ return block('동작 검증 '+badge,
+  '<div class="edge-row titles"><span>↑ ns</span><span>입력</span><span>출력</span><span>유지</span></div>'+values+
+  note('행 클릭으로 확대 · 출력은 ↑ 후 0.9 ns 부근, 유지는 3 ns 후의 값입니다.')+timing+'<div id="sample"></div>')
+}
 function inspector(){
  let h='',c=s.cell,r=results(),t=c.test;
  if(s.view==='sch')h+=block('회로 속성',properties());
  if(['sch','wave'].includes(s.view)){
-  if(s.view==='wave')h+=block('지연 측정',info('tPHL',delay(r.sim?.tphl))+info('tPLH',delay(r.sim?.tplh))+note('입력과 출력의 50% VDD 교차 기준')+'<div id="sample"></div>');
+  if(t.bench&&t.bench!=='dc'&&!s.selection.length)h+=block(benches[t.bench]+' · '+c.devices.length+' MOS',note(description[t.bench]));
+  if(s.view==='wave'&&r.sim?.check)h+=checkedWave(r.sim.check);
+  else if(s.view==='wave'&&(!t.bench||t.bench==='dc'))h+=block('지연 측정',info('tPHL',delay(r.sim?.tphl))+info('tPLH',delay(r.sim?.tplh))+note('입력과 출력의 50% VDD 교차 기준')+'<div id="sample"></div>');
   const pinConfig=c.pins.map((p,i)=>'<label class="field">'+esc(p[0])+pinRoleSelect('data-role="'+i+'"',roleOf(p,c))+'</label>').join('');
-  h+=block('테스트벤치','<label class="field">공정 코너<select id="corner">'+options(['tt','ss','ff','sf','fs'],t.corner)+'</select></label>'+
-   field('VDD (V)','vdd',t.vdd,1.2,1.98,.01)+field('부하 (fF)','load',t.load,.1,1000,.1)+field('입력 전이 (ps)','rise',t.rise,5,500,1)+pinConfig+note('펄스 입력과 측정 출력은 각각 1개입니다.')+note('27 °C · 4 ns 주기 · 9 ns 해석')+
+  const benchSelect='<label class="field">해석<select id="bench">'+Object.entries(benches).map(([key,name])=>'<option value="'+key+'" '+((t.bench||'dc')===key?'selected':'')+'>'+name+'</option>').join('')+'</select></label>';
+  h+=block('테스트벤치',benchSelect+'<label class="field">공정 코너<select id="corner">'+options(['tt','ss','ff','sf','fs'],t.corner)+'</select></label>'+
+   field('VDD (V)','vdd',t.vdd,1.2,1.98,.01)+field('부하 (fF)','load',t.load,.1,1000,.1)+field('입력 전이 (ps)','rise',t.rise,5,500,1)+pinConfig+note('펄스 입력과 측정 출력은 각각 1개입니다.')+note('27 °C · 4 ns 주기 · '+(t.bench&&t.bench!=='dc'?'21.5':'9')+' ns 해석')+
    '<button class="full" data-run="sim">▶ 시뮬레이션</button>');
  }
  if(s.view==='layout'){
@@ -260,8 +287,9 @@ function summary(){
  const r=results();
  $('summary').innerHTML=Object.keys(titles).map(k=>{
   const [v,cls]=badge(k);
-  const text=k==='sim'&&r.sim?.tran?delay(r.sim.tphl)+' / '+delay(r.sim.tplh):k==='drc'&&r.drc?.count===0?'0 errors':k==='lvs'&&r.lvs?.match?'Match':v;
-  return '<button data-result="'+k+'"><span>'+({sim:'tPHL / tPLH',drc:'DRC · Magic',lvs:'LVS · Netgen'}[k])+' ↗</span><b class="'+(cls==='bad'?'fail':k!=='sim'&&cls?'pass':'')+'">'+text+'</b></button>'
+  const seq=k==='sim'&&r.sim?.check;
+  const text=seq?(seq.passed?'PASS · 5주기':'FAIL'):k==='sim'&&r.sim?.tran?delay(r.sim.tphl)+' / '+delay(r.sim.tplh):k==='drc'&&r.drc?.count===0?'0 errors':k==='lvs'&&r.lvs?.match?'Match':v;
+  return '<button data-result="'+k+'"><span>'+({sim:s.cell.test.bench&&s.cell.test.bench!=='dc'?'동작 검증':'tPHL / tPLH',drc:'DRC · Magic',lvs:'LVS · Netgen'}[k])+' ↗</span><b class="'+(cls==='bad'?'fail':(seq||k!=='sim')&&cls?'pass':'')+'">'+text+'</b></button>'
  }).join('')
 }
 function render(){
@@ -280,6 +308,7 @@ document.addEventListener('click',e=>{
  }
  if(d.layer){s.layer=d.layer;if(s.tool==='label')render();else tool('rect')}
  if(d.suggest){s.port=d.suggest;s.pinRole=defaultRole(s.cell,s.port);render()}
+ if(d.edge)focusEdge(Number(d.edge));
  if(d.issue)focusBox(results().drc.issues[d.issue].box);
  if(d.log)showReport(d.log);
  if(d.result==='sim')view('wave');if(d.result==='drc')view('layout');if(d.result==='lvs')showReport('compare.out');
@@ -308,6 +337,7 @@ document.addEventListener('change',e=>{
   const name=el.value.trim();
   if(s.cell[key][i][0]!==name)change(c=>rename(c,key,i,name))
  }
+ if(el.id==='bench'){s.mode='tran';change(c=>c.test.bench=el.value)}
  if(el.id==='corner')change(c=>c.test.corner=el.value);
  if(el.id==='port')s.port=el.value;
  if(el.id==='logfile')showReport(el.value);
@@ -351,4 +381,9 @@ document.addEventListener('keydown',e=>{
  if(k===' '&&s.tool==='wire'){e.preventDefault();s.reverse=!s.reverse;draw()}
 });
 setup(s,{change,selected,tool,results,toast,addPin,copy,signalName});
-openCell('inv');
+function fromLink(){
+ const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave))?$/);
+ openCell(entry?.[1]||'inv',entry?.[2])
+}
+window.addEventListener('hashchange',fromLink);
+fromLink();

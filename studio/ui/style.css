@@ -152,3 +152,11 @@ h2{margin-top:0}
  header button{padding-inline:10px}
  section.block{padding:9px}
 }
+.edge-row{display:grid;grid-template-columns:1.45fr repeat(3,1fr);gap:2px;align-items:center;width:100%;text-align:center;font:12px var(--mono);padding:6px 2px;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.edge-row.titles{font:11px "Malgun Gothic",sans-serif;color:var(--muted)}
+.edge-row.miss{color:#bf2942;background:#ffedef}
+.edge-row b:nth-child(3){color:#067967}
+.edge-row+.detail{margin-top:8px}
+#sample:not(:empty){padding-top:9px;margin-top:9px;border-top:1px solid var(--line)}
+#sample .field{margin:3px 0}
+#cells{max-height:29vh}

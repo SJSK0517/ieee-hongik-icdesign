@@ -5,7 +5,7 @@
 | 작업 | 도구 | 결과 |
 | --- | --- | --- |
 | 회로도 편집과 넷리스트 생성 | 웹 편집기, Xschem | SCH, SPICE |
-| DC 스윕과 과도 해석 | ngspice | 입출력 파형, 전파 지연 |
+| DC 스윕과 과도 해석 | ngspice | 입출력·클록 파형, 전파 지연, DFF 동작 검증 |
 | 레이아웃 편집과 DRC | 웹 편집기, Magic | 오류 위치, MAG, GDSII |
 | 회로도와 레이아웃 비교 | Netgen LVS | 핀, 연결, 소자 속성 비교 |
 
@@ -23,13 +23,16 @@ Windows에서는 WSL의 `Ubuntu-24.04` 배포판에 위 환경을 준비한 뒤 
 python3 -B studio/server.py
 ```
 
-[로컬 작업 화면](http://127.0.0.1:8766/)에서 `inv` 또는 `nand2`를 복제하고 **전체 실행**을 누릅니다. [실습 가이드](studio/README.md)에서 파형 측정 및 DRC·LVS 오류 재현 방법을 확인할 수 있습니다.
+[로컬 작업 화면](http://127.0.0.1:8766/)에서 예제 셀을 선택하고 **전체 실행**을 누릅니다. 직접 수정할 때는 **복제**로 작업용 셀을 만들면 원본을 보존할 수 있습니다.
+
+- `inv`와 `nand2`에서 DC 스윕과 전파 지연을 확인합니다.
+- [Transmission gate](http://127.0.0.1:8766/#tg/wave), [D 래치](http://127.0.0.1:8766/#d_latch/wave), [상승 에지 DFF](http://127.0.0.1:8766/#dff/wave)를 같은 데이터 패턴으로 구동해 전달과 저장 동작을 비교합니다. [실습 가이드](studio/README.md)에 회로 구성, 파형 읽는 법, DRC·LVS 오류 재현 방법이 있습니다.
 
 ## 개발
 
 - [studio/ui](studio/ui)에는 브라우저 편집기와 파형 뷰어가 있습니다.
 - [studio/server.py](studio/server.py)는 셀과 실행 결과를 관리하고 [studio/engine.py](studio/engine.py)는 설계 도구를 호출합니다.
 - [studio/cells](studio/cells)의 JSON 파일이 편집 원본입니다. `studio/results/`는 실행 시 만들어지며 Git에서 제외됩니다.
-- 저장소 루트에서 `python3 -B studio/test_flow.py`를 실행하면 실제 설계 도구로 예제와 오류 검출을 테스트합니다.
+- 저장소 루트에서 `python3 -B -m unittest discover -s studio -v`를 실행하면 실제 설계 도구로 다섯 예제와 오류 검출을 테스트합니다.
 
-현재 범위는 단일 계층 1.8 V CMOS 실습입니다. 시뮬레이션은 회로도 기준이며 레이아웃 추출은 LVS에 사용합니다.
+현재 범위는 단일 계층 1.8 V CMOS 실습입니다. 웹 화면의 시뮬레이션은 회로도 기준입니다. 클록을 쓰는 세 예제의 회귀 테스트는 Magic의 LVS용 추출 넷리스트로도 동작을 검사합니다.

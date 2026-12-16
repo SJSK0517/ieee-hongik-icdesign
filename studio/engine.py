@@ -1,9 +1,8 @@
 """Generate tool inputs from a restricted cell document. Never run user scripts."""
-import json
+import sequential
 import os
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -15,7 +14,7 @@ ENV = dict(os.environ, PDK_ROOT=str(ROOT), PDK="sky130A", PDKPATH=str(PDK),
            MAGIC_RCFILE=str(TECH / "magic/sky130A.magicrc"), LC_ALL="C.UTF-8")
 LAYERS = "nwell psubdiff nsubdiff ndiff pdiff poly locali metal1 metal2 psubdiffcont nsubdiffcont polycont ndiffc pdiffc viali via1".split()
 PIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
-SYMBOLS = {"pulse":"ipin", "high":"ipin", "low":"ipin", "probe":"opin",
+SYMBOLS = {"pulse":"ipin", "clock":"ipin", "clock_b":"ipin", "high":"ipin", "low":"ipin", "probe":"opin",
            "out":"opin", "io":"iopin", "power":"iopin", "ground":"iopin"}
 
 def pin_role(row, test):
@@ -70,6 +69,7 @@ def validate(c):
         coords([x,y,u,v])
         require(layer in LAYERS and x<u and y<v,"도형 오류")
     t=c["test"]
+    require(t.get("bench","dc") in sequential.MODES | {"dc"},"테스트벤치 종류 오류")
     require(t["corner"] in CORNERS,"코너 오류")
     require(t.get("b",1) in (0,1), "B는 0 또는 1이어야 합니다.")
     number(t["vdd"],1.2,1.98)
@@ -174,6 +174,11 @@ def simulate(work,c,net):
     roles={p[0].upper():pin_role(p,t) for p in c["pins"]}
     require(len(pins)==len(roles) and {p.upper() for p in pins}==set(roles),
             "회로도와 넷리스트의 핀 목록이 다릅니다. 단락 또는 핀 연결을 확인하세요.")
+    bench_type=t.get("bench","dc")
+    timed=bench_type in sequential.MODES
+    for role,count in (("clock",int(timed)),("clock_b",int(bench_type=="tg"))):
+        require(list(roles.values()).count(role)==count,
+                "클럭 역할과 테스트벤치를 확인하세요. TG는 EN·ENB, 래치와 DFF는 CLK 하나가 필요합니다.")
     for role in ("pulse","probe"):
         require(list(roles.values()).count(role)==1,
                 "테스트벤치에서 펄스 입력과 측정 출력을 각각 하나씩 지정하세요.")
@@ -181,9 +186,10 @@ def simulate(work,c,net):
     nodes, sources, signals = [], [], {}
     for i,pin in enumerate(pins):
         role=roles[pin.upper()]
-        if role in ("pulse","probe"):
+        aliases={"pulse":"in","probe":"out","clock":"clk","clock_b":"clkb"}
+        if role in aliases:
             signals[role]=pin
-            nodes.append("in" if role=="pulse" else "out")
+            nodes.append(aliases[role])
         else:
             nodes.append(f"port{i}")
             if role in ("high","low","power","ground"):
@@ -197,7 +203,11 @@ def simulate(work,c,net):
 {subckt}
 XU {' '.join(nodes)} design
 {bias}
-VIN IN 0 {pulse}
+"""
+    if timed:
+        bench+=sequential.stimulus(t)
+    else:
+        bench+=f"""VIN IN 0 {pulse}
 CL OUT 0 {t['load']}f
 .control
 set numdgt=10
@@ -223,11 +233,15 @@ quit
         require(data.exists(),f"ngspice {k} 해석 실패. ngspice.log를 확인하세요.")
         points=[]
         for row in data.read_text().splitlines():
-            x,a,b=map(float,row.split())
-            points.append([round(x*factor,7),round(a,6),round(b,6)])
-        require(len(points)>1 and (k!="tran" or points[-1][0]>=8.999), "해석이 중간에 멈췄습니다.")
+            x,*volts=map(float,row.split())
+            points.append([round(x*factor,7),*(round(value,6) for value in volts)])
+        stop=sequential.STOP if timed else 9
+        require(len(points)>1 and (k!="tran" or points[-1][0]>=stop-.001), "해석이 중간에 멈췄습니다.")
         return points
-    return {"signals":signals,"tran":series("tran",1e9),"dc":series("dc",1),"tphl":delay("tphl"),"tplh":delay("tplh")}
+    tran=series("tran",1e9)
+    if timed:
+        return {"signals":signals, "tran":tran, "check":sequential.analyze(tran,t)}
+    return {"signals":signals,"tran":tran,"dc":series("dc",1),"tphl":delay("tphl"),"tplh":delay("tplh")}
 
 def run(work,c,mode):
     validate(c)
