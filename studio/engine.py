@@ -14,7 +14,18 @@ MAGIC = str(Path.home() / 'ieee-tools/bin/magic')
 ENV = dict(os.environ, PDK_ROOT=str(ROOT), PDK="sky130A", PDKPATH=str(PDK),
            MAGIC_RCFILE=str(TECH / "magic/sky130A.magicrc"), LC_ALL="C.UTF-8")
 LAYERS = "nwell psubdiff nsubdiff ndiff pdiff poly locali metal1 metal2 psubdiffcont nsubdiffcont polycont ndiffc pdiffc viali via1".split()
-PORTS = {"IN":"ipin","B":"ipin","OUT":"opin","VDD":"iopin","VSS":"iopin"}
+PIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+SYMBOLS = {"pulse":"ipin", "high":"ipin", "low":"ipin", "probe":"opin",
+           "out":"opin", "io":"iopin", "power":"iopin", "ground":"iopin"}
+
+def pin_role(row, test):
+    # Three-field pins are the original INV/NAND cell format.
+    if len(row)==4:
+        return row[1]
+    return {"IN":"pulse","OUT":"probe","VDD":"power","VSS":"ground",
+            "B":"high" if test.get("b",1) else "low"}.get(row[0].upper(),"io")
+
+
 CORNERS = ("tt","ss","ff","sf","fs")
 
 def require(ok, msg):
@@ -30,7 +41,7 @@ def coords(values, grid=1):
 
 def validate(c):
     require(set(c)=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
-    for k,limit in zip(("devices","wires","pins","rects","labels"),(80,600,5,1200,5)):
+    for k,limit in (("devices",80),("wires",600),("rects",1200)):
         require(isinstance(c[k],list) and len(c[k]) <= limit, f"{k} 개수 초과")
     for d in c["devices"]:
         require(d["kind"] in ("pmos","nmos"), "소자 오류")
@@ -41,13 +52,19 @@ def validate(c):
         coords([x,y,u,v],10)
         require((x==u) != (y==v),"배선은 가로 또는 세로만 지원합니다.")
     for k in ("pins","labels"):
+        require(isinstance(c[k],list),"핀 목록 오류")
         names = set()
         for row in c[k]:
-            require(len(row)==(3 if k=="pins" else 4) and row[0] in PORTS and row[0] not in names,
-                    "핀 이름 또는 중복 오류")
-            names.add(row[0])
+            require(isinstance(row,list) and len(row) in ((3,4) if k=="pins" else (4,)),
+                    "핀 형식 오류")
+            require(isinstance(row[0],str) and PIN_NAME.fullmatch(row[0]),
+                    "핀 이름은 영문자로 시작하는 영문·숫자·밑줄 1~64자입니다.")
+            require(row[0].upper() not in names, f"중복 핀 {row[0]}")
+            names.add(row[0].upper())
             if k=="labels":
                 require(row[1] in LAYERS, "레이어 오류")
+            else:
+                require(pin_role(row,c["test"]) in SYMBOLS,"핀 역할 오류")
             coords(row[-2:],10 if k=="pins" else 1)
     for layer,x,y,u,v in c["rects"]:
         coords([x,y,u,v])
@@ -70,8 +87,10 @@ def schematic(c):
                      f"{{name=M{i} L={d['l']} W={w} nf=1 ad={w*.29:.7g} as={w*.29:.7g} "
                      f"pd={2*(w+.29):.7g} ps={2*(w+.29):.7g} nrd={.29/w:.7g} nrs={.29/w:.7g} "
                      f"mult=1 model={model} spiceprefix=X}}")
-    for i,(pin,x,y) in enumerate(c["pins"],1):
-        lines.append(f"C {{devices/{PORTS[pin]}.sym}} {x} {y} 0 {int(pin in ('VDD','VSS'))} {{name=p{i} lab={pin}}}")
+    for i,row in enumerate(c["pins"],1):
+        pin,x,y=row[0],*row[-2:]
+        role=pin_role(row,c["test"])
+        lines.append(f"C {{devices/{SYMBOLS[role]}.sym}} {x} {y} 0 {int(role in ('power','ground'))} {{name=p{i} lab={pin}}}")
     return "\n".join(lines)+"\n"
 
 def layout(c):
@@ -152,18 +171,33 @@ def simulate(work,c,net):
     t=c["test"]
     v=t["vdd"]
     pins=re.search(r"^\.subckt design (.+)$",net,re.M)[1].split()
-    require(set(pins) in ({"IN","OUT","VDD","VSS"},set(PORTS)), "IN, OUT, VDD, VSS 핀이 필요합니다.")
+    roles={p[0].upper():pin_role(p,t) for p in c["pins"]}
+    require(len(pins)==len(roles) and {p.upper() for p in pins}==set(roles),
+            "회로도와 넷리스트의 핀 목록이 다릅니다. 단락 또는 핀 연결을 확인하세요.")
+    for role in ("pulse","probe"):
+        require(list(roles.values()).count(role)==1,
+                "테스트벤치에서 펄스 입력과 측정 출력을 각각 하나씩 지정하세요.")
+    # Use local aliases outside the DUT. Cell port order comes from Xschem.
+    nodes, sources, signals = [], [], {}
+    for i,pin in enumerate(pins):
+        role=roles[pin.upper()]
+        if role in ("pulse","probe"):
+            signals[role]=pin
+            nodes.append("in" if role=="pulse" else "out")
+        else:
+            nodes.append(f"port{i}")
+            if role in ("high","low","power","ground"):
+                level=v if role in ("high","power") else 0
+                sources.append(f"Vbias{i} port{i} 0 {level}")
+    bias="\n".join(sources)
     pulse=f"PULSE(0 {v} 1n {t['rise']}p {t['rise']}p 2n 4n)"
-    b="VB B 0 "+str(v if t.get("b",1) else 0) if "B" in pins else ""
     subckt=re.sub(r'(?im)^\.end\s*$', '',net)
     bench=f"""SKY130A CMOS transient and DC
 .lib {TECH}/ngspice/sky130.lib.spice {t['corner']}
 {subckt}
-XU {' '.join(pins)} design
-VSS VSS 0 0
-VDD VDD 0 {v}
+XU {' '.join(nodes)} design
+{bias}
 VIN IN 0 {pulse}
-{b}
 CL OUT 0 {t['load']}f
 .control
 set numdgt=10
@@ -193,7 +227,7 @@ quit
             points.append([round(x*factor,7),round(a,6),round(b,6)])
         require(len(points)>1 and (k!="tran" or points[-1][0]>=8.999), "해석이 중간에 멈췄습니다.")
         return points
-    return {"tran":series("tran",1e9),"dc":series("dc",1),"tphl":delay("tphl"),"tplh":delay("tplh")}
+    return {"signals":signals,"tran":series("tran",1e9),"dc":series("dc",1),"tphl":delay("tphl"),"tplh":delay("tplh")}
 
 def run(work,c,mode):
     validate(c)
@@ -215,8 +249,11 @@ def run(work,c,mode):
             require(net and drc,"넷리스트 또는 레이아웃 추출 실패")
             require((work/"extracted.spice").exists(),"레이아웃에서 회로를 추출할 수 없습니다.")
             physical=(work/"extracted.spice").read_text()
-            require(set(p[0] for p in c["pins"])==set(p[0] for p in c["labels"]) and
-                    ".subckt design " in physical, "회로와 레이아웃의 핀을 확인하세요.")
+            sch={p[0].upper() for p in c["pins"]}
+            mag={p[0].upper() for p in c["labels"]}
+            require(sch==mag,"핀 불일치 · 레이아웃에 없음 " + (", ".join(sorted(sch-mag)) or "—")
+                    + " · 회로도에 없음 " + (", ".join(sorted(mag-sch)) or "—"))
+            require(".subckt design " in physical, "추출된 레이아웃의 포트를 확인하세요.")
             return compare(work)
         value=attempt("lvs",lvs)
         if value:

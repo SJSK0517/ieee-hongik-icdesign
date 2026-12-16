@@ -39,6 +39,31 @@ class Flow(unittest.TestCase):
         self.assertGreater(min(p[2] for p in r["sim"]["dc"]),1.7)
         self.assertIsNone(r["sim"]["tplh"])
 
+    def test_six_ports(self):
+        def pair(c):
+            c["devices"] += [dict(d,x=d["x"]+400) for d in c["devices"]]
+            c["wires"] += [[x+400,y,u+400,v] for x,y,u,v in c["wires"]]
+            c["wires"] += [[260,y,600,y] for y in (-270,10)]
+            c["rects"] += [[k,x+400,y,u+400,v] for k,x,y,u,v in c["rects"]]
+            c["rects"] += [[k,u,y,x+400,v] for k,x,y,u,v in c["rects"]
+                           if k in ("metal1","nwell") and x<400]
+            c["pins"] = [["A_1","pulse",60,-130],["Y_1","probe",300,-130],
+                         ["A_2","low",460,-130],["Y_2","out",700,-130],
+                         ["VPWR","power",200,-270],["VGND","ground",200,10]]
+            c["labels"] = [[n,"locali",x,305] for n,x in
+                           [("A_1",52),("Y_1",278),("A_2",452),("Y_2",678)]]
+            c["labels"] += [["VPWR","metal1",131,798],["VGND","metal1",130,50]]
+        r=self.execute(mutate=pair)
+        self.assertEqual(r["drc"]["count"],0)
+        self.assertTrue(r["lvs"]["match"],r["lvs"])
+        self.assertEqual(r["sim"]["signals"],{"pulse":"A_1","probe":"Y_1"})
+        self.assertGreater(r["sim"]["tphl"],0)
+
+    def test_pin_validation(self):
+        for name in ("in","1bad","a;quit","bad name","a\nb",""):
+            with self.assertRaises(ValueError):
+                self.execute(mutate=lambda c:c["pins"].append([name,"io",0,0]))
+
     def test_drc_region(self):
         r=self.execute(mode="drc",mutate=lambda c:c["rects"].append(["metal1",410,50,415,140]))
         self.assertGreater(r["drc"]["count"],0)

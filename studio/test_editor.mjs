@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  assignRole, checkName, clipboard, handles, moveItems, offsetRect,
+  paste, removeItems, rename, resize, roleOf, splitWires
+} from './ui/edit.js';
+
+const cell = () => JSON.parse(readFileSync(new URL('./cells/inv.json',import.meta.url)));
+const ref = (key,i) => ({key,i});
+
+test('pin rename follows both views and preserves the legacy role',()=>{
+  const c=cell();
+  rename(c,'pins',0,'CLK_1');
+  assert.equal(c.labels[0][0],'CLK_1');
+  assert.equal(roleOf(c.pins[0],c),'pulse');
+  rename(c,'labels',1,'data');
+  assert.equal(c.pins[1][0],'data');
+  assert.equal(roleOf(c.pins[1],c),'probe');
+  for(const n of ['clk_1','A B','1bad','X;exit','a'.repeat(65)])
+    assert.ok(checkName(c,'pins',1,n));
+  assert.throws(()=>rename(c,'pins',0,'DATA'));
+  assert.equal(c.pins[0][0],'CLK_1');
+});
+
+test('pin copies beyond five have unique names and no duplicate stimulus',()=>{
+  const c=cell(),clip=clipboard(c,[ref('pins',0),ref('pins',1)],'sch');
+  paste(c,clip,400,0);
+  paste(c,clip,800,0);
+  assert.deepEqual(c.pins.slice(4).map(p=>p[0]),['IN_1','OUT_1','IN_2','OUT_2']);
+  assignRole(c,6,'pulse');
+  assignRole(c,7,'probe');
+  assert.deepEqual(c.pins.map(p=>roleOf(p,c)),['high','out','power','ground','high','out','pulse','probe']);
+});
+
+test('copy preserves group offsets and does not alter source geometry',()=>{
+  const c=cell(),before=structuredClone(c);
+  const clip=clipboard(c,[ref('rects',0),ref('rects',2),ref('labels',0)],'layout');
+  const selection=paste(c,clip,500,100);
+  assert.deepEqual(c.rects.at(-2),['nwell',520,445,820,945]);
+  assert.deepEqual(c.labels.at(-1),['IN_1','locali',552,405]);
+  removeItems(c,selection);
+  assert.deepEqual(c,before);
+});
+
+test('all eight resize handles, inset, outset and invalid geometry',()=>{
+  const box=['metal1',10,20,70,100];
+  for(const [x,y,d] of handles('rects',box)){
+    const result=resize('rects',box,d,[x+2,y+3]);
+    assert.deepEqual(result,['metal1',d.includes('w')?12:10,d.includes('s')?23:20,
+      d.includes('e')?72:70,d.includes('n')?103:100]);
+  }
+  assert.deepEqual(offsetRect(offsetRect(box,-5),5),box);
+  assert.equal(offsetRect(box,-30),null);
+  assert.equal(resize('rects',box,'se',[5,200]),null);
+});
+
+test('wire stretch stays orthogonal and preserves T junctions',()=>{
+  assert.deepEqual(resize('wires',[0,10,30,10],'b',[60,25]),[0,10,60,10]);
+  assert.deepEqual(resize('wires',[0,10,0,30],'a',[60,20]),[0,20,0,30]);
+  assert.equal(resize('wires',[0,10,0,30],'a',[0,30]),null);
+  const c=cell();
+  moveItems(c,[ref('pins',0)],-20,-40,true);
+  splitWires(c);
+  assert.deepEqual(c.pins[0],['IN',40,-170]);
+  assert.ok(c.wires.some(w=>w.join()==='40,-170,40,-130'));
+  assert.ok(c.wires.some(w=>w.join()==='40,-130,120,-130'));
+  assert.ok(c.wires.every(([x,y,u,v])=>(x===u)!==(y===v)));
+});
+
+test('stretch moves the four MOS terminals while ordinary move leaves wires alone',()=>{
+  const c=cell(),d=ref('devices',0),orig=structuredClone(c.wires);
+  moveItems(c,[d],0,10,false);
+  assert.deepEqual(c.wires,orig);
+  moveItems(c,[d],0,-10,false);
+  moveItems(c,[d],10,0,true);
+  splitWires(c);
+  const ends=c.wires.flatMap(([x,y,u,v])=>[[x,y].join(),[u,v].join()]);
+  for(const p of ['170,-200','210,-200','210,-170','210,-230'])assert.ok(ends.includes(p));
+});

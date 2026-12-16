@@ -1,3 +1,4 @@
+import {shift,handles,resize,roleOf,moveItems,paste,splitWires} from './edit.js';
 // World coordinates: Xschem units (Y down) and Magic lambda (Y up).
 export const colors={nwell:'#8597fc',ndiff:'#51dd92',pdiff:'#ff786a',poly:'#ffae45',psubdiff:'#ff9ebb',nsubdiff:'#90dbc9',locali:'#6dcaf8',metal1:'#608aff',metal2:'#b980ff',ndiffc:'#b5ffe4',pdiffc:'#ffcfb8',polycont:'#ffe58f',psubdiffcont:'#ffcee2',nsubdiffcont:'#acfff2',viali:'#e0f0ff',via1:'#f1caff'};
 const $=id=>document.getElementById(id);
@@ -54,7 +55,7 @@ function grid(){
  let pitch=z.k*unit();while(pitch<8)pitch*=5;
  return '<defs><pattern id="grid" x="'+X(0)+'" y="'+Y(0)+'" width="'+pitch+'" height="'+pitch+'" patternUnits="userSpaceOnUse">'+dot(1,1,1,'#304056')+'</pattern></defs>'+rect(0,0,W,H,'url(#grid)')
 }
-const chosen=(key,i)=>s.sel?.key===key&&s.sel.i===i;
+const chosen=(key,i)=>s.selection.some(item=>item.key===key&&item.i===i);
 function hit(key,i,x,y,u,v){hits.push({x:Math.min(x,u),y:Math.min(y,v),u:Math.max(x,u),v:Math.max(y,v),key,i})}
 function pick([x,y],cycle){
  const a=hits.filter(d=>x>=d.x-4&&x<=d.u+4&&y>=d.y-4&&y<=d.v+4).reverse();
@@ -63,14 +64,10 @@ function pick([x,y],cycle){
 }
 function translated(key,i,item){
  const d=s.drag;
- if(d?.type!=='move'||!d.delta||!chosen(key,i))return item;
+ if(!chosen(key,i))return item;
+ if(d?.type==='resize'&&d.next)return d.next;
+ if(d?.type!=='move'||!d.delta)return item;
  return shift(item,key,...d.delta)
-}
-function shift(item,key,dx,dy){
- if(key==='devices')return {...item,x:item.x+dx,y:item.y+dy};
- const a=[...item],n=['wires','rects'].includes(key)?4:2;
- for(let j=a.length-n;j<a.length;j+=2){a[j]+=dx;a[j+1]+=dy}
- return a
 }
 function mos({x,y,kind,w,l},i){
  const p=kind==='pmos',color=chosen('devices',i)?'#ffed76':p?'#bcabff':'#71baff';
@@ -99,16 +96,19 @@ function circuit(){
  for(const [k,n] of Object.entries(joins))if(n>2){const [x,y]=k.split(',').map(Number);b+=dot(X(x),Y(y),4.1,teal)}
  c.devices.forEach((d,i)=>b+=mos(translated('devices',i,d),i));
  c.pins.forEach((pin,i)=>{
-  const [name,x,y]=translated('pins',i,pin),supply=['VDD','VSS'].includes(name),right=name==='OUT',a=X(x),t=Y(y);
+  const item=translated('pins',i,pin),name=item[0],[x,y]=item.slice(-2),role=roleOf(item,c);
+  const supply=['power','ground'].includes(role),right=['probe','out'].includes(role),a=X(x),t=Y(y);
   const col=chosen('pins',i)?amber:white;
   if(supply){
-   b+=line(a-14,t,a+14,t,col,2.7)+text(a,t+(name==='VSS'?23:-12),name,col,15,'middle');
-   if(name==='VSS')b+=line(a-8,t+5,a+8,t+5,col,2);
+   b+=line(a-14,t,a+14,t,col,2.7)+text(a,t+(role==='ground'?23:-12),name,col,15,'middle');
+   if(role==='ground')b+=line(a-8,t+5,a+8,t+5,col,2);
   }else{
    const sign=right?1:-1;
    b+=dot(a,t,4,col)+text(a+sign*12,t+5,name,col,15,right?'start':'end')
   }
-  hit('pins',i,a-(right?6:33),t-8,a+(right?42:10),t+8)
+  const w=12+name.length*9;
+  if(supply)hit('pins',i,a-w/2,t-(role==='ground'?5:26),a+w/2,t+(role==='ground'?26:5));
+  else hit('pins',i,a-(right?6:w),t-8,a+(right?w:6),t+8)
  });
  if(s.tool==='wire'&&s.preview&&s.start)for(const [x,y,u,v] of route(s.start,s.preview))b+=line(X(x),Y(y),X(u),Y(v),amber,2,'stroke-dasharray="6 4"');
  return b
@@ -125,8 +125,9 @@ function physical(){
  });
  c.labels.forEach((p,i)=>{
   const [name,,x,y]=translated('labels',i,p),a=X(x),t=Y(y),col=chosen('labels',i)?amber:white;
-  hit('labels',i,a-18,t-10,a+18,t+10);
-  b+=rect(a-18,t-10,36,20,'#101c30',col,'rx="3"')+text(a,t+4,name,col,12,'middle')
+  const w=Math.max(36,name.length*7.6+10);
+  hit('labels',i,a-w/2,t-10,a+w/2,t+10);
+  b+=rect(a-w/2,t-10,w,20,'#101c30',col,'rx="3"')+text(a,t+4,name,col,12,'middle')
  });
  const drag=s.drag;
  if(drag?.type==='rect'&&s.preview){
@@ -149,7 +150,7 @@ function wavePlot(){
  wave.span??=max;wave.lo??=0;
  const x=60,y=32,w=W-92,h=H-105,hi=wave.lo+wave.span;
  const low=Math.min(-.08,...data.map(d=>d[2])),high=Math.max(v+.08,...data.map(d=>d[2]));
- const tx=t=>x+w*(t-wave.lo)/wave.span,ty=a=>y+h*(high-a)/(high-low),label=s.mode==='dc'?'VIN (V)':'Time (ns)';
+ const tx=t=>x+w*(t-wave.lo)/wave.span,ty=a=>y+h*(high-a)/(high-low),label=s.mode==='dc'?ui.signalName('pulse')+' (V)':'Time (ns)';
  plot={x,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
  let b='<defs><clipPath id="frame">'+rect(x,y,w,h,'white')+'</clipPath></defs>'+text(16,20,'V','#acc4df')+text(x+w/2,H-21,label,'#acc4df',13,'middle');
  for(let i=0;i<=6;i++){
@@ -173,7 +174,7 @@ function wavePlot(){
   b+=line(tx(row[0]),y,tx(row[0]),y+h,white,1,'stroke-dasharray="4 4"')+dot(tx(row[0]),ty(row[1]),4,teal)+dot(tx(row[0]),ty(row[2]),4,amber);
   const txt=row[0].toFixed(4)+(s.mode==='dc'?' V':' ns');
   $('pos').textContent=txt;
-  if($('sample'))$('sample').innerHTML='<hr><b>'+txt+'</b><p>IN　'+row[1].toFixed(4)+' V<br>OUT '+row[2].toFixed(4)+' V</p>'+(wave.mark!=null?'Δ '+Math.abs(t-wave.mark).toFixed(4)+(s.mode==='dc'?' V':' ns'):'')
+  if($('sample'))$('sample').innerHTML='<hr><b>'+txt+'</b><p>'+ui.signalName('pulse')+'　'+row[1].toFixed(4)+' V<br>'+ui.signalName('probe')+' '+row[2].toFixed(4)+' V</p>'+(wave.mark!=null?'Δ '+Math.abs(t-wave.mark).toFixed(4)+(s.mode==='dc'?' V':' ns'):'')
  }
  return b
 }
@@ -183,6 +184,17 @@ export function draw(){
  if(s.view==='wave'){svg.innerHTML=wavePlot();return}
  z=views[s.view];if(!z)fitCell();hits=[];
  let b=grid()+(layout()?physical():circuit());
+ if(s.drag?.type==='marquee' && s.preview){
+  const [a,t]=s.drag.start,[u,v]=s.preview;
+  b+=rect(Math.min(X(a),X(u)),Math.min(Y(t),Y(v)),Math.abs(X(a)-X(u)),Math.abs(Y(t)-Y(v)),teal,teal,'fill-opacity=".1" stroke-dasharray="5 4"')
+ }
+ if(s.tool==='paste'&&s.preview)b+=ghost();
+ if(s.sel && !s.drag?.delta){
+  const {key,i}=s.sel;
+  for(const [x,y] of handles(key,translated(key,i,s.cell[key][i]))){
+   b+=rect(X(x)-4,Y(y)-4,8,8,amber,'#09182b','rx="1"')
+  }
+ }
  if(s.preview&&!['pan','select'].includes(s.tool)){
   const [x,y]=s.preview;b+=dot(X(x),Y(y),4,amber)
  }
@@ -192,16 +204,42 @@ function route([x,y],[u,v]){
  const [a,b]=s.reverse?[x,v]:[u,y];
  return [[x,y,a,b],[a,b,u,v]].filter(([x,y,u,v])=>x!==u||y!==v)
 }
-function splitWires(c){
- // A T-junction is a connection. Two crossing segments with no endpoint remain separate.
- const points=c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]]).concat(c.pins.map(a=>a.slice(-2)),
-  c.devices.flatMap(({x,y})=>[[x-20,y],[x+20,y],[x+20,y-30],[x+20,y+30]]));
- const parts=new Map();
- for(const [x,y,u,v] of c.wires){
-  const p=points.filter(([a,b])=>a>=Math.min(x,u)&&a<=Math.max(x,u)&&b>=Math.min(y,v)&&b<=Math.max(y,v)).sort(([a,b],[m,n])=>a-m||b-n);
-  p.slice(1).forEach((q,i)=>{if(!same(q,p[i])){const w=p[i].concat(q);parts.set(w.join(),w)}})
+function ghost(){
+ const [x,y]=s.preview,[u,v]=s.clip.anchor;
+ let b='<g opacity=".76" stroke-dasharray="5 3">';
+ for(const {key,item} of s.clip.parts){
+  const row=shift(item,key,x-u,y-v);
+  if(key==='rects'){
+   const [k,a,t,p,q]=row;
+   b+=rect(X(a),Y(q),(p-a)*z.k,(q-t)*z.k,colors[k],white,'fill-opacity=".48"')
+  }else if(key==='wires'){
+   b+=line(X(row[0]),Y(row[1]),X(row[2]),Y(row[3]),amber,2)
+  }else if(key==='devices'){
+   b+=rect(X(row.x-20),Y(row.y-30),40*z.k,60*z.k,'none',amber)+text(X(row.x),Y(row.y),row.kind,amber,12,'middle')
+  }else{
+   const [a,t]=row.slice(-2);b+=dot(X(a),Y(t),4,amber)+text(X(a)+6,Y(t),row[0],amber);
+  }
  }
- c.wires=[...parts.values()]
+ return b+'</g>'
+}
+function findHandle(sel,[x,y],nearest=false){
+ if(!sel)return;
+ const {key,i}=sel;
+ const h=handles(key,s.cell[key][i]).map(([a,b,edge])=>({a,b,edge,dist:Math.hypot(X(a)-x,Y(b)-y)})).sort((a,b)=>a.dist-b.dist)[0];
+ if(h&&(nearest||h.dist<=8))return h
+}
+function cursorAt(p){
+ const h=findHandle(s.sel,p);
+ if(!h)return s.tool==='stretch'?'crosshair':'default';
+ if(s.sel.key==='wires'){
+  const a=s.cell.wires[s.sel.i];
+  return a[0]===a[2]?'ns-resize':'ew-resize'
+ }
+ return h.edge+'-resize'
+}
+function placed(selection){
+ // Normalizing T junctions may replace wire indices.
+ return selection.filter(a=>a.key!=='wires')
 }
 function tracking(px,click){
  if(!plot)return;
@@ -215,9 +253,40 @@ function down(e){
  if(s.view==='wave'){tracking(screen[0],true);return}
  const p=snap(world(...screen)),[x,y]=p;s.preview=p;
  if(s.tool==='pan'||e.button===1){s.drag={type:'pan',screen,x:z.x,y:z.y};return}
- if(s.tool==='select'){
+ if(s.tool==='copy'){
   const hit=pick(screen,e.altKey);
-  s.drag=hit?{type:'move',start:p}:null;ui.selected(hit);return
+  if(hit){ui.selected(hit);ui.copy(true)}
+  return
+ }
+ if(s.tool==='paste'){
+  const [u,v]=s.clip.anchor,selection=[];
+  if(u===x&&v===y){ui.toast('원본과 다른 위치를 클릭하세요.');return}
+  ui.change(c=>{
+   const placedItems=paste(c,s.clip,x-u,y-v);
+   if(!layout())splitWires(c);
+   selection.push(...placed(placedItems))
+  },selection);
+  ui.tool('select');return
+ }
+ if(s.tool==='select'||s.tool==='stretch'){
+  const handle=!e.shiftKey&&!e.altKey&&findHandle(s.sel,screen);
+  const hit=handle?s.sel:pick(screen,e.altKey);
+  if(!hit){
+   s.drag={type:'marquee',start:p,base:e.shiftKey?s.selection:[]};
+   ui.selected(s.drag.base);return
+  }
+  const active=chosen(hit.key,hit.i);
+  if(e.shiftKey){
+   ui.selected(active?s.selection.filter(a=>a.i!==hit.i||a.key!==hit.key):[...s.selection,hit]);return
+  }
+  const edge=handle||(s.tool==='stretch'&&(!active||s.selection.length===1)&&findHandle(hit,screen,hit.key==='rects'));
+  if(edge){
+   s.drag={type:'resize',edge:edge.edge,start:p,origin:[edge.a,edge.b]};
+   ui.selected(hit);return
+  }
+  s.drag={type:'move',start:p};
+  if(!active)ui.selected(hit);
+  return
  }
  if(s.tool==='rect'){s.drag={type:'rect',start:p};return}
  if(s.tool==='wire'){
@@ -229,9 +298,11 @@ function down(e){
   ui.change(c=>{c.devices.push({kind:s.tool,x,y,w:s.tool==='pmos'?2:1,l:.15});splitWires(c)},{key:'devices',i:s.cell.devices.length});
   ui.tool('select');return
  }
- const key=layout()?'labels':'pins';
- if(s.cell[key].some(a=>a[0]===s.port)){ui.toast(s.port+' 핀이 이미 있습니다. 선택 도구로 옮기세요.');return}
- ui.change(c=>{c[key].push(layout()?[s.port,s.layer,x,y]:[s.port,x,y]);if(!layout())splitWires(c)},{key,i:s.cell[key].length});ui.tool('select')
+ ui.addPin(layout()?'labels':'pins',x,y)
+}
+function target(d,p){
+ const {key,i}=s.sel;
+ return resize(key,s.cell[key][i],d.edge,p.map((v,j)=>Math.round(d.origin[j]+v-d.start[j])))
 }
 function move(e){
  if(!s.cell||s.busy)return;
@@ -242,17 +313,46 @@ function move(e){
  if(d?.type==='pan'){
   z.x=d.x-(px-d.screen[0])/z.k;z.y=d.y-(py-d.screen[1])/z.k*(layout()?-1:1)
  }else if(d?.type==='move')d.delta=[p[0]-d.start[0],p[1]-d.start[1]];
- else if(s.tool==='select'||s.tool==='pan'||same(p,s.preview))return;
+ else if(d?.type==='resize'){
+  d.next=target(d,p);
+  if(d.next&&s.sel.key==='rects'){
+   const [,x,y,u,v]=d.next;
+   $('pos').textContent=((u-x)/100).toFixed(2)+' × '+((v-y)/100).toFixed(2)+' µm';
+  }
+ }else if(!d&&['select','stretch'].includes(s.tool)){
+  svg.style.cursor=cursorAt([px,py]);return
+ }else if(s.tool==='pan'||same(p,s.preview))return;
  s.preview=p;draw()
 }
 function up(e){
  const d=s.drag;s.drag=null;
  if(!d||d.type==='pan')return;
  const [x,y]=d.start,[u,v]=snap(world(...xy(e)));
- if(d.type==='rect'&&x!==u&&y!==v){
-  ui.change(c=>c.rects.push([s.layer,Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)]),{key:'rects',i:s.cell.rects.length})
- }else if(d.type==='move'&&s.sel&&(x!==u||y!==v)){
-  const {key,i}=s.sel;
-  ui.change(c=>{c[key][i]=shift(c[key][i],key,u-x,v-y);if(!layout())splitWires(c)},key==='wires'?null:s.sel)
+ if(d.type==='marquee'){
+  const left=Math.min(X(x),X(u)),top=Math.min(Y(y),Y(v)),right=Math.max(X(x),X(u)),bottom=Math.max(Y(y),Y(v));
+  const list=hits.filter(h=>h.x>=left&&h.y>=top&&h.u<=right&&h.v<=bottom&&!chosen(h.key,h.i));
+  ui.selected([...d.base,...list.map(({key,i})=>({key,i}))]);return
+ }
+ if(x===u&&y===v){draw();return}
+ if(d.type==='resize'&&s.sel){
+  const {key,i}=s.sel,next=target(d,[u,v]);
+  if(!next){ui.toast('길이와 폭은 0보다 커야 합니다.');draw();return}
+  const selection=[];
+  ui.change(c=>{
+   c[key][i]=next;
+   if(key==='wires'){
+    splitWires(c);
+    const j=c.wires.findIndex(w=>same(w,next)&&same(w.slice(2),next.slice(2)));
+    if(j!==-1)selection.push({key,i:j});
+   }else selection.push({key,i})
+  },selection);
+ }else if(d.type==='rect'&&x!==u&&y!==v){
+  ui.change(c=>c.rects.push([s.layer,Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)]),{key:'rects',i:s.cell.rects.length});
+  ui.tool('select')
+ }else if(d.type==='move'&&s.selection.length){
+  ui.change(c=>{
+   moveItems(c,s.selection,u-x,v-y,s.tool==='stretch'&&!layout());
+   if(!layout())splitWires(c)
+  },placed(s.selection))
  }else draw()
 }
