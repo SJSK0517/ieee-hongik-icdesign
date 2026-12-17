@@ -2,6 +2,7 @@
 import json
 import zipfile
 import hierarchy
+import pcell
 from hierarchy import pin_role
 import sequential
 import os
@@ -59,6 +60,9 @@ def validate(c):
         coords([d["x"],d["y"]],10)
         number(d["w"],.42,10)
         number(d["l"],.15,8)
+        require(type(d.get("nf",1)) is int and 1<=d.get("nf",1)<=16,"MOS 핑거 수 오류")
+        if "layoutName" in d:
+            require(hierarchy.INSTANCE_NAME.fullmatch(d["layoutName"]),"연결된 MOS 이름 오류")
     for x,y,u,v in c["wires"]:
         coords([x,y,u,v],10)
         require((x==u) != (y==v),"배선은 가로 또는 세로만 지원합니다.")
@@ -118,7 +122,7 @@ def schematic(c,name="design"):
         lines.append(f"C {{sky130_fd_pr/{model}.sym}} {d['x']} {d['y']} 0 0 "
                      f"{{name=M{i} L={d['l']} W={w} nf=1 ad={w*.29:.7g} as={w*.29:.7g} "
                      f"pd={2*(w+.29):.7g} ps={2*(w+.29):.7g} nrd={.29/w:.7g} nrs={.29/w:.7g} "
-                     f"mult=1 model={model} spiceprefix=X}}")
+                     f"mult={d.get('nf',1)} model={model} spiceprefix=X}}")
     for item in c.get("instances",[]):
         lines.append(f"C {{hc_{item['cell']}.sym}} {item['x']} {item['y']} 0 {int(item.get('flip',False))} "
                      f"{{name={item['name']}}}")
@@ -346,6 +350,8 @@ def run(work,c,mode,name="design",library=None):
     masks=hierarchy.resolve(name,c,library or {},physical=True)
     for child in {**children,**masks}.values():
         validate(child)
+    sch,children=pcell.expand(c,children,False)
+    mask,masks=pcell.expand(c,masks,True)
     require(mode in ("sim","drc","lvs","all"),"실행 모드 오류")
     results={}
     def attempt(stage,fn):
@@ -354,9 +360,9 @@ def run(work,c,mode,name="design",library=None):
         except (ValueError,OSError,subprocess.SubprocessError) as e:
             results[stage]={"error":str(e)}
     if mode!="drc":
-        net=attempt("net",lambda:netlist(work,c,name,children))
+        net=attempt("net",lambda:netlist(work,sch,name,children))
     if mode in ("drc","lvs","all"):
-        drc=attempt("drc",lambda:extract(work,c,masks))
+        drc=attempt("drc",lambda:extract(work,mask,masks))
         if drc is not None:
             results["drc"]=drc
     if mode in ("lvs","all"):

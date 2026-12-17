@@ -1,5 +1,6 @@
 """Reusable symbol views and bounded, acyclic schematic references."""
 import re
+import pcell
 
 CELL_NAME = r"[A-Za-z][A-Za-z0-9_]{0,31}"
 INSTANCE_NAME = re.compile(r"X[A-Za-z0-9_]{1,31}")
@@ -25,7 +26,7 @@ def validate_instances(c, physical):
         raise ValueError("인스턴스 목록 오류 · 최대 128개")
     used = set()
     for inst in instances:
-        allowed = {"name","cell","x","y","orient" if physical else "flip"}
+        allowed = {"name","cell","x","y","params","orient" if physical else "flip"}
         if not isinstance(inst, dict) or set(inst) - allowed:
             raise ValueError("인스턴스 형식 오류")
         name = inst["name"]
@@ -36,6 +37,8 @@ def validate_instances(c, physical):
         used.add(name.upper())
         if not re.fullmatch(CELL_NAME, inst["cell"]) or type(inst.get("flip", False)) is not bool:
             raise ValueError("참조 셀 이름 또는 방향 오류")
+        if "params" in inst:
+            pcell.spec(inst["cell"],inst["params"])
         if physical and inst.get("orient","R0") not in ORIENT:
             raise ValueError("레이아웃 회전·반전 방향 오류")
 
@@ -108,7 +111,7 @@ def resolve(name, top, library, physical=False):
                 raise ValueError("지원하는 계층 깊이는 16단계입니다.")
             found[child] = library[child]
             count, levels = walk(child, found[child], path+[key])
-            cost += count
+            cost += count + inst.get("params",{}).get("nf",1)-1
             depth = max(depth, levels+1)
             if cost > 4096 or depth > 16:
                 raise ValueError("계층이 너무 큽니다. 최대 16단계, 전개 후 4096개입니다.")

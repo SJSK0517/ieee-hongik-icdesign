@@ -116,6 +116,7 @@ export function paste(c,clip,dx,dy) {
       copy.name=instanceName(c,copy.name,-1,key)
     }
     if(key==='paths')c.paths??=[];
+    if(key==='devices')delete copy.layoutName;
     if(key==='pins'||key==='labels')copy[0]=newName(c[key],copy[0]);
     if(key==='pins' && ['pulse','probe','clock','clock_b'].includes(copy[1]) && c.pins.some(p=>roleOf(p,c)===copy[1]))
       copy[1]=copy[1]==='probe'?'out':'high';
@@ -126,6 +127,9 @@ export function paste(c,clip,dx,dy) {
 export function removeItems(c,selection){
   for(const {key,i} of [...selection].sort((a,b)=>b.i-a.i)){
     if(key==='pins'&&c.symbol?.pins)c.symbol.pins=c.symbol.pins.filter(p=>p[0]!==c.pins[i][0]);
+    if(key==='placements')for(const d of c.devices){
+      if(d.layoutName===c[key][i].name)delete d.layoutName
+    }
     c[key].splice(i,1)
   }
 }

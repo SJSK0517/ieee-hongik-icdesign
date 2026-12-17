@@ -13,6 +13,7 @@ from pathlib import Path
 
 import engine
 import hierarchy
+import pcell
 
 ROOT=engine.BASE
 CELLS=ROOT/"cells"
@@ -47,11 +48,40 @@ def catalog():
 def version(name,cell,library):
     children=hierarchy.resolve(name,cell,library)
     children.update(hierarchy.resolve(name,cell,library,physical=True))
-    return revision([cell,children] if children else cell)
+    data=[cell,children] if children else cell
+    if any("params" in i for c in [cell,*children.values()]
+           for field in ("placements","instances") for i in c.get(field,[])):
+        data=[pcell.VERSION,data]
+    return revision(data)
+
+def layout_library(library):
+    views={}
+    def include(kind,p):
+        key=pcell.key(kind,p)
+        if key not in views:
+            views[key]=pcell.layout(kind,p)
+    for name,c in library.items():
+        mos=c["devices"][0] if len(c["devices"])==1 and name in pcell.KINDS else None
+        views[name]=dict(rects=list(engine.layout_rects(c)),labels=c["labels"],
+                         placements=c.get("placements",[]),mos=mos)
+        for d in c["devices"]:
+            try:
+                include(d["kind"],dict(w=d["w"],l=d["l"],nf=d.get("nf",1)))
+            except ValueError:
+                # Older schematic-only cells can have dimensions off the layout grid.
+                continue
+        for field in ("instances","placements"):
+            for inst in c.get(field,[]):
+                if "params" in inst:
+                    include(inst["cell"],inst["params"])
+    return views
+
 
 def process(action,body):
     name=body["name"]
     engine.require(re.fullmatch(NAME,name),"셀 이름은 영어로 시작하는 영문·숫자·밑줄 1~32자입니다.")
+    if action=="pcell":
+        return {"key":pcell.key(name,body["params"]),"layout":pcell.layout(name,body["params"])}
     path=CELLS/(name+".json")
     folder=RUNS/name
     if action=="symbol":
@@ -106,9 +136,7 @@ def process(action,body):
             store(state,{"revision":rev,"results":result})
     files=sorted(file for file in EXPORTS if result and (folder/file).is_file())
     return {"name":name,"cell":cell,"revision":rev,"results":result,"files":files,
-            "layouts":{n:{"rects":list(engine.layout_rects(c)),"labels":c["labels"],"placements":c.get("placements",[]),
-                      "mos":c["devices"][0] if len(c["devices"])==1 and n in ("nmos","pmos") else None}
-                       for n,c in library.items()},
+            "layouts":layout_library(library),
             "cells":sorted(library),"symbols":{n:hierarchy.symbol(n,c) for n,c in library.items()}}
 
 class Handler(BaseHTTPRequestHandler):
@@ -129,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:
@@ -153,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             action=self.path.removeprefix("/api/")
-            engine.require(action in ("open","save","run","symbol"),"잘못된 요청")
+            engine.require(action in ("open","save","run","symbol","pcell"),"잘못된 요청")
             size=int(self.headers["Content-Length"])
             engine.require(0<size<=250000,"요청 크기 오류")
             body=json.loads(self.rfile.read(size))

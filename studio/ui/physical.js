@@ -1,3 +1,4 @@
+import {variant,partner} from './mos.js';
 // Layout coordinates are integer units of 0.01 µm, with Y pointing upwards.
 // Match the transform stored by Magic in each "use" record.
 export const matrices={
@@ -20,12 +21,12 @@ export function canUse(lib,root,name,seen=new Set()){
   return !!(uses.length||c.rects.length)&&uses.every(p=>canUse(lib,root,p.cell,seen))
 }
 export function portsOf(item,lib){
-  return lib[item.cell].labels.map(([pin,layer,x,y])=>[pin,layer,...transform(item,x,y)])
+  return lib[variant(item)].labels.map(([pin,layer,x,y])=>[pin,layer,...transform(item,x,y)])
 }
 // Saved cell views are immutable for the lifetime of one library response.
 const boundsCache=new WeakMap();
 export function bounds(item,lib){
-  const view=lib[item.cell];
+  const view=lib[variant(item)];
   if(!boundsCache.has(view)){
     const shapes=view.rects.map(a=>a.slice(1));
     for(const child of view.placements||[])shapes.push(bounds(child,lib));
@@ -42,17 +43,32 @@ export function reorient(item,lib,orient){
   const [u,v]=bounds(next,lib);
   return {...next,x:next.x+x-u,y:next.y+y-v}
 }
-export function atCorner(cell,lib,x,y,orient='R0'){
+export function atCorner(cell,lib,x,y,orient='R0',params){
   const item={cell,x:0,y:0,orient};
+  if(params)item.params={...params};
   const [l,b]=bounds(item,lib);
   return {...item,x:x-l,y:y-b}
+}
+// Keep the placed lower-left corner fixed even after rotating or mirroring.
+export function retuneMOS(c,key,i,params,lib){
+  const a=c[key][i];
+  const placement=key==='devices'?c.placements?.find(p=>p.name===a.layoutName&&p.cell===a.kind):
+    key==='placements'?a:partner(c,a,key);
+  const symbol=key==='instances'?a:placement&&partner(c,placement,'placements');
+  const device=key==='devices'?a:placement&&c.devices.find(d=>d.layoutName===placement.name&&d.kind===placement.cell);
+  if(placement){
+    const [x,y]=bounds(placement,lib);
+    Object.assign(placement,atCorner(placement.cell,lib,x,y,placement.orient,params))
+  }
+  if(symbol)symbol.params={...params};
+  if(device)Object.assign(device,params)
 }
 export function nextRotation(orient='R0'){
   const [a,b,c,d]=matrices[orient];
   return Object.keys(matrices).find(k=>matrices[k].join()===[-c,-d,a,b].join())
 }
 export function shapesOf(item,lib,levels=16){
-  const view=lib[item.cell],rects=[],frames=[];
+  const view=lib[variant(item)],rects=[],frames=[];
   if(levels>0){
     for(const [layer,...box] of view.rects)rects.push([layer,...transformBox(item,box)]);
     for(const child of view.placements||[]){

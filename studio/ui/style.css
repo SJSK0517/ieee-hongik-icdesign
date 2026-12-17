@@ -221,3 +221,11 @@ h2{margin-top:0}
  #tools:has([data-tool="path"]) button{padding-inline:5px}
 }
 @media(max-width:1120px){#tools [data-tool="path"]::before{display:none}}
+#mosEditor{margin:9px 0;border-top:1px solid #e3eaf2;padding-top:4px}
+#mosEditor input{width:45%;font:13px var(--mono)}
+#mosEditor input:invalid{border-color:#bd3140;background:#fff4f3}
+#totalWidth{color:#1261cd;font:600 14px var(--mono)}
+#mosError{color:#ae303c;font-size:12px;line-height:1.5}
+#mosPreview:not(:empty){display:grid;place-items:center;gap:5px;background:#101c2d;border-radius:7px;padding:9px;margin-top:6px}
+#mosPreview svg{width:100%;height:90px}
+#mosPreview small{font:12px var(--mono);color:#d5e6fa}

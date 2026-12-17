@@ -1,5 +1,6 @@
 import {pathLayers,pathLength,compactPath,checkPath} from './path.js';
-import {matrices,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
+import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} from './mos.js';
+import {matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
 import {instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
 import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
@@ -32,15 +33,20 @@ async function api(action,data){
  const obj=await r.json();if(!r.ok)throw Error(obj.error);return obj
 }
 function apply(data,changed=false){
+ // Old geometry can still be referenced by undo, redo and the clipboard.
+ for(const [k,v] of Object.entries(s.layouts||{}))if(k.startsWith('_'))data.layouts[k]??=v;
  Object.assign(s,data);s.previewSymbol=null;s.symbolKey=null;s.saved=JSON.stringify(s.cell);
  if(changed){
   if(!measurements.has(s.name))measurements.set(s.name,[]);
   s.rulers=measurements.get(s.name);
+  s.mosDraft=null;s.deviceIndex=null;
   s.mode='tran';s.history=[];s.future=[];s.view='sch';s.log='';s.tool='select';s.sel=null;reset()}
  if(!s.files.includes(s.log))s.log=s.files.includes('compare.out')?'compare.out':s.files[0]||'';
 }
 async function wait(fn,msg='저장 중'){
+ if(mosPending)await mosPending;
  if(s.busy)return;
+ if($('mosError')?.textContent&&s.sel){toast('MOS 치수를 확인하거나 Esc로 선택을 해제하세요.');return}
  s.busy=true;$('progress').hidden=false;$('progress').textContent=msg;
  document.querySelectorAll('main,header').forEach(el=>el.inert=true);
  try{await fn()}catch(e){toast(e.message)}
@@ -106,6 +112,10 @@ function masters(){
 }
 function descend(i){
  const item=s.cell[uses()][i];
+ if(basicMOS(item.cell)){
+  selected({key:uses(),i});$('inspector').scrollTop=0;
+  $('mosEditor').querySelector('input').select();return
+ }
  openCell(item.cell,s.view,[...s.stack,{name:s.name,instance:item.name,view:s.view}])
 }
 function ascend(index){
@@ -113,19 +123,27 @@ function ascend(index){
  const i=index??s.stack.length-1;
  openCell(s.stack[i].name,s.stack[i].view,s.stack.slice(0,i))
 }
-function place(x,y){
+async function place(x,y){
  if(!s.master||!masters().includes(s.master)){toast('오른쪽에서 배치할 셀을 고르세요.');return}
+ if(s.mosDraft){
+  const root=$('mosEditor');
+  await mosPending;
+  if(!root?.isConnected||s.busy)return;
+  if($('mosError').textContent||!s.layouts[mosKey(s.master,s.mosDraft)]){toast('MOS 치수를 확인하세요.');return}
+ }
  const key=uses(),i=s.cell[key]?.length||0;
  change(c=>{
   c[key]??=[];
-  const base=basicMOS(s.master)?(s.master==='pmos'?'XP':'XN'):'X1';
-  const name=instanceName(c,isLayout()&&s.source||base,-1,key);
+  const base=basicMOS(s.master)?mosBase(s.master):'X1';
+  const name=instanceName(c,s.source||base,-1,key);
   if(isLayout()){
-   c.placements.push({...atCorner(s.master,s.layouts,x,y,s.orient),name})
+   c.placements.push({...atCorner(s.master,s.layouts,x,y,s.orient,s.mosDraft),name});
+   if(s.deviceIndex!==null)c.devices[s.deviceIndex].layoutName=name
   }else{
    c.instances.push({name,cell:s.master,x,y,flip:s.flip});
    splitWires(c,s.symbols)
   }
+  if(s.mosDraft)retuneMOS(c,key,i,s.mosDraft,s.layouts)
  },{key,i});
  tool('select')
 }
@@ -176,15 +194,91 @@ function rulerPanel(){
    '<div class="ruler-list">'+rows+'</div>'):'')
 }
 const basicMOS=name=>!!s.layouts[name]?.mos;
+const mosBase=name=>name==='pmos'?'XP':'XN';
+const mosOf=item=>mosParams(item.params||s.layouts[item.cell].mos);
+function setMaster(name,source='',device=null){
+ s.master=name;s.source=source;s.deviceIndex=device;s.preview=null;s.mosDraft=null;
+ if(!basicMOS(name))return;
+ const id=instanceName(s.cell,source||mosBase(name),-1,uses());
+ const peer=partner(s.cell,{cell:name,name:id},uses());
+ s.mosDraft=device!==null?mosParams(s.cell.devices[device]):mosOf(peer||{cell:name})
+}
+function mosPanel(kind,p,linked=false){
+ const view=validParams(p)&&s.layouts[mosKey(kind,p)];
+ const hint=linked?'회로도와 레이아웃이 함께 바뀝니다. 변경 후 상위 배선을 확인하세요.':
+  'W는 핑거 하나의 폭입니다. D · G · S · B는 metal1 포트입니다.';
+ return '<div id="mosEditor" data-kind="'+kind+'">'+mosInputs(p)+
+  '<div class="field">총 W <b id="totalWidth">'+totalWidth(p)+' µm</b></div>'+
+  '<div id="mosError" role="alert"></div><div id="mosPreview">'+(view?mosPreview(view,colors):'')+'</div>'+note(hint)+'</div>'
+}
+// Keep the most recent request only. Slow previews must never edit a new selection.
+let mosPending,mosRequest=0;
+async function editMOS(input){
+ const root=$('mosEditor'),name=root.dataset.kind,id=++mosRequest;
+ const params=Object.fromEntries([...root.querySelectorAll('input')].map(el=>[el.dataset.mos,el.valueAsNumber]));
+ const valid=validParams(params);
+ $('totalWidth').textContent=valid?totalWidth(params)+' µm':'—';
+ $('mosError').textContent=valid?'':'W 0.42~10 µm · L 0.15~8 µm (0.01 단위) · nf 1~16 정수';
+ if(!valid){$('mosPreview').replaceChildren();return}
+ const key=mosKey(name,params);
+ try{
+  if(!s.layouts[key]){
+   const data=await api('pcell',{name,params});
+   if(id!==mosRequest||!root.isConnected)return;
+   s.layouts[key]=data.layout
+  }
+  $('mosPreview').innerHTML=mosPreview(s.layouts[key],colors);
+  if(s.tool==='instance'){s.mosDraft=params;draw();return}
+  const {key:field,i}=s.sel;
+  change(c=>retuneMOS(c,field,i,params,s.layouts),s.selection,input)
+ }catch(e){
+  if(id===mosRequest&&root.isConnected)$('mosError').textContent=e.message
+ }
+}
 function mosPalette(list){
  const rows=list.filter(basicMOS).map(k=>{
   const m=s.layouts[k].mos;
   return '<button class="hier-row '+(s.master===k&&!s.source?'on':'')+'" data-master="'+k+'"><b>'+k.toUpperCase()+'</b><span>'+m.w+' / '+m.l+'</span></button>'
  }).join('');
- return rows?block('기본 MOS · W / L (µm)',rows+note('D · G · S · B  /  metal1 포트')):''
+ return rows?block('MOS 인스턴스 · W / L (µm)',rows+(s.mosDraft?
+   (s.source?info('회로도',s.source):'')+mosPanel(s.master,s.mosDraft,!!s.source):'')):''
+}
+function mosPlacement(a){
+ return a.kind?s.cell.placements?.find(p=>p.name===a.layoutName&&p.cell===a.kind):
+  partner(s.cell,a,'instances')
+}
+function showMOS(){
+ const {key,i}=s.sel,a=s.cell[key][i],placement=mosPlacement(a);
+ if($('mosError').textContent){toast('먼저 MOS 치수를 확인하세요.');return}
+ view('layout');
+ if(placement){
+  selected({key:'placements',i:s.cell.placements.indexOf(placement)});
+  focusBox(bounds(placement,s.layouts))
+ }else{
+  tool('instance');
+  setMaster(a.kind||a.cell,a.name||directName(i),a.kind?i:null);render()
+ }
+}
+function schematicMOS(a){
+ const kind=a.kind||a.cell,placement=mosPlacement(a);
+ const html=mosPanel(kind,a.kind?mosParams(a):mosOf(a),!!placement);
+ if(!basicMOS(kind)||!canUse(s.layouts,s.name,kind))return html+note('원본 셀의 도형은 수동으로 편집합니다. 다른 셀에서 I로 MOS 인스턴스를 만들어 보세요.');
+ if(placement)return html+'<button class="full" id="showMOS">레이아웃에서 보기 · '+placement.name+'</button>';
+ if(a.name&&instanceName(s.cell,a.name,-1,'placements')!==a.name)return html+note('레이아웃에 같은 이름의 다른 셀이 있습니다.');
+ return html+'<button class="full" id="showMOS">레이아웃에 배치 →</button>'+
+  (a.kind&&s.cell.rects.length?note('직접 그린 도형은 유지하고 새 인스턴스를 추가합니다.'):'')
+}
+function directName(i){
+ return instanceName({instances:[...(s.cell.instances||[]),...(s.cell.placements||[])]},'X_M'+(i+1))
+}
+function deviceChoices(){
+ return s.cell.devices.map((d,i)=>{
+  if(d.layoutName||!basicMOS(d.kind)||!validParams(mosParams(d))||!canUse(s.layouts,s.name,d.kind))return '';
+  return '<button class="hier-row '+(s.deviceIndex===i?'on':'')+'" data-dev="'+i+'" data-master="'+d.kind+'" data-source="'+directName(i)+'"><b>M'+(i+1)+' · '+d.kind+'</b><span>'+d.w+' / '+d.l+' ×'+(d.nf??1)+'</span></button>'
+ }).join('')
 }
 function layoutPalette(){
- const pending=unplaced(s.cell,s.layouts,s.name),list=masters();
+ const pending=unplaced(s.cell,s.layouts,s.name),list=masters(),direct=deviceChoices();
  const button=(k,name,size)=>'<button class="hier-row '+(s.master===k&&s.source===name?'on':'')+'" data-master="'+k+'" data-source="'+name+'"><b>'+(name||k)+'</b><span>'+(name?k:size)+'</span></button>';
  const rows=list.filter(k=>!basicMOS(k)).map(k=>{
   const [x,y,u,v]=bounds({cell:k,x:0,y:0},s.layouts);
@@ -194,26 +288,32 @@ function layoutPalette(){
   orientation(s.orient)+(s.master?info('참조 셀',s.master):''))+
   mosPalette(list)+
   (pending.length?block('회로도에서 가져오기',pending.map(a=>button(a.cell,a.name)).join('')):'')+
+  (direct?block('회로도 MOS에서 가져오기',direct):'')+
   (rows?block('셀 라이브러리 · µm',rows):list.length?'':note('배치할 레이아웃이 없습니다.'))
 }
 function layoutChildren(){
  const items=s.cell.placements||[];
  const pending=unplaced(s.cell,s.layouts,s.name);
  if(!items.length&&!pending.length)return '';
- const rows=items.map((a,i)=>'<button class="hier-row" data-down="'+i+'"><b>'+a.name+'</b><span>'+a.cell+' ↘</span></button>').join('');
+ const rows=items.map((a,i)=>'<button class="hier-row" data-down="'+i+'"><b>'+a.name+'</b><span>'+a.cell+(basicMOS(a.cell)?' · 속성':' ↘')+'</span></button>').join('');
  return block('하위 레이아웃 · '+items.length,rows+
   (pending.length?'<button class="full" data-tool="instance">회로도에서 가져오기 · '+pending.length+'개</button>':'')+
-  note('인스턴스 더블클릭으로 원본 열기 · Shift+E로 복귀'))
+  note('더블클릭으로 MOS 속성 편집 또는 하위 셀 열기 · Shift+E로 복귀'))
 }
 function placementProps(a,i,actions){
- const [x,y,u,v]=bounds(a,s.layouts),pins=portsOf(a,s.layouts);
- const matched=s.cell.instances?.find(t=>t.name===a.name&&t.cell===a.cell);
+ const index=s.cell.devices.findIndex(d=>d.layoutName===a.name&&d.kind===a.cell);
+ const matched=partner(s.cell,a,'placements')?.name||(index>=0?'M'+(index+1):'');
  return info('참조 셀',a.cell)+'<label class="field">이름<input id="instanceName" maxlength="32" value="'+a.name+'"></label>'+
-  (matched?info('회로도',matched.name):note('같은 이름과 셀을 가진 회로도 인스턴스가 없습니다.'))+
-  '<button class="full" data-down="'+i+'">하위 레이아웃 열기 ↘</button>'+
+  (matched?info('회로도',matched):note('같은 이름과 셀을 가진 회로도 인스턴스가 없습니다.'))+
+  (basicMOS(a.cell)?mosPanel(a.cell,mosOf(a),!!matched):'<button class="full" data-down="'+i+'">하위 레이아웃 열기 ↘</button>')+
+  '<div id="placementData">'+placementData(a,actions)+'</div>'
+}
+function placementData(a,actions){
+ const [x,y,u,v]=bounds(a,s.layouts),pins=portsOf(a,s.layouts);
+ return (
   orientation(a.orient)+field('원점 X (µm)','x',a.x/100,-200,200,.01)+field('원점 Y (µm)','y',a.y/100,-200,200,.01)+
   info('크기 (µm)',((u-x)/100).toFixed(2)+' × '+((v-y)/100).toFixed(2))+actions+
-  (pins.length?'<h4>포트 · X, Y (µm)</h4>'+pins.map(([p,layer,px,py],j)=>'<button class="hier-row" data-focuspin="'+j+'"><b>'+p+'</b><span>'+layer+'<br>'+(px/100).toFixed(2)+', '+(py/100).toFixed(2)+'</span></button>').join(''):'')
+  (pins.length?'<h4>포트 · X, Y (µm)</h4>'+pins.map(([p,layer,px,py],j)=>'<button class="hier-row" data-focuspin="'+j+'"><b>'+p+'</b><span>'+layer+'<br>'+(px/100).toFixed(2)+', '+(py/100).toFixed(2)+'</span></button>').join(''):''))
 }
 function symbolPanel(){
  const sym=currentSymbol(),pins=spec().pins;
@@ -238,8 +338,8 @@ function instancePanel(){
 }
 function childrenPanel(){
  if(!s.cell.instances?.length)return '';
- return block('하위 회로',s.cell.instances.map((a,i)=>'<button class="hier-row" data-down="'+i+'"><b>'+a.name+'</b><span>'+a.cell+' ↘</span></button>').join('')+
-  note('인스턴스를 더블클릭하면 원본 회로가 열립니다.'))
+ return block('하위 회로',s.cell.instances.map((a,i)=>'<button class="hier-row" data-down="'+i+'"><b>'+a.name+'</b><span>'+a.cell+(basicMOS(a.cell)?' · 속성':' ↘')+'</span></button>').join('')+
+  note('더블클릭으로 MOS 속성을 편집하거나 하위 회로를 엽니다.'))
 }
 function run(mode){
  wait(async()=>{
@@ -254,7 +354,7 @@ function run(mode){
   const err=Object.values(r).find(v=>v.error);if(err)toast(err.error);
  },mode==='all'?'Xschem · Magic · Netgen · ngspice 실행 중':titles[mode]+' 실행 중')
 }
-function change(mutator,sel=s.selection){
+function change(mutator,sel=s.selection,input=null){
  if(s.busy)return;
  const previous=JSON.stringify(s.cell);
  try{
@@ -262,10 +362,16 @@ function change(mutator,sel=s.selection){
   s.sel=sel;
  }catch(e){s.cell=JSON.parse(previous);toast(e.message);render();return}
  if(previous!==JSON.stringify(s.cell)){
-  s.history.push(previous);if(s.history.length>100)s.history.shift();s.future=[];
+  if(!input?.editing)s.history.push(previous);
+  if(input)input.editing=true;
+  if(s.history.length>100)s.history.shift();s.future=[];
   waveReset()
  }
- render()
+ if(!input){render();return}
+ // Preserve number input focus and cursor while updating all calculated values.
+ library();summary();draw();
+ if($('placementData'))$('placementData').innerHTML=placementData(s.cell.placements[s.sel.i],selectionActions);
+ for(const el of document.querySelectorAll('#inspector .badge,#inspector .issue'))el.closest('section').hidden=dirty()
 }
 function undo(redo=false){
  const [from,to]=redo?[s.future,s.history]:[s.history,s.future];if(!from.length)return;
@@ -280,7 +386,7 @@ function view(v){
 function tool(mode){
  s.tool=mode;s.start=null;s.preview=null;s.drag=null;s.reverse=false;
  if(!['select','stretch'].includes(mode))s.sel=null;
- s.route=[];
+ s.route=[];s.mosDraft=null;s.deviceIndex=null;
  if(mode==='path'&&!pathLayers.includes(s.layer))s.layer='metal1';
  if(mode==='ruler'||mode==='path')$('inspector').scrollTop=0;
  if(mode==='instance'){
@@ -291,6 +397,7 @@ function tool(mode){
    const first=unplaced(s.cell,s.layouts,s.name)[0];
    if(first){s.master=first.cell;s.source=first.name}
   }
+  setMaster(s.master,s.source);
   s.flip=false;$('inspector').scrollTop=0
  }
  if(mode==='pin'||mode==='label'){
@@ -301,7 +408,7 @@ function tool(mode){
  }
  render()
 }
-function selected(sel){s.sel=sel;render()}
+function selected(sel){s.sel=sel;render();if($('mosEditor'))$('inspector').scrollTop=0}
 function copy(place){
  if(!s.selection.length){tool('copy');return}
  s.clip=clipboard(s.cell,s.selection,s.view);
@@ -405,7 +512,7 @@ function toolbar(){
    t+='<div class="space"></div>';
    if(s.cell.placements?.length){
     t+='<select aria-label="계층 표시" id="levels">'+[[16,'전체 계층'],[1,'한 단계'],[0,'경계만']].map(([i,name])=>'<option value="'+i+'" '+(i===s.levels?'selected':'')+'>'+name+'</option>').join('')+'</select>';
-    if(s.tool==='select')$('hint').textContent='P 배선 · I 배치 · R 회전 · 더블클릭 하위 셀 · Shift+E 상위 셀 · Alt+클릭 겹침 선택'
+    if(s.tool==='select')$('hint').textContent='P 배선 · I 배치 · Q MOS 속성 · R 회전 · 더블클릭 하위 셀 · Shift+E 상위 셀'
    }
    t+='<i class="sw" style="background:'+colors[s.layer]+'"></i><b>'+s.layer+'</b>'
   }
@@ -463,6 +570,7 @@ function editPath(key,value){
   })
  }
 }
+const selectionActions='<div class="pair selection-actions"><button data-tool="copy">복사 C</button><button class="danger" id="remove">선택 삭제</button></div>';
 function properties(){
  const c=s.cell,z=s.sel;
  if(s.tool==='pin'||s.tool==='label'){
@@ -472,20 +580,20 @@ function properties(){
    note('이름 입력 후 캔버스를 클릭하세요. 영문자로 시작하고 숫자·밑줄을 사용할 수 있습니다.')+
    (s.available.length?'<p>미배치 핀</p><div class="choices">'+s.available.map(n=>'<button data-suggest="'+esc(n)+'">'+esc(n)+'</button>').join('')+'</div>':'')
  }
- const actions='<div class="pair selection-actions"><button data-tool="copy">복사 C</button><button class="danger" id="remove">선택 삭제</button></div>';
+ const actions=selectionActions;
  const sizing=s.selection.some(x=>x.key==='rects')?
   '<label class="field">각 변 (µm)<input id="step" type="number" min="0.01" max="100" step="0.01" value="'+s.step+'"></label>'+
   '<div class="pair"><button id="shrink">− Shrink</button><button id="grow">＋ Grow</button></div>':'';
  if(s.selection.length>1)return info('선택',s.selection.length+'개')+sizing+actions;
  if(!z)return s.view==='layout'?info('직접 그린 도형',c.rects.length+'개')+(c.paths?.length?info('Path',c.paths.length+'개'):'')+info('포트',c.labels.length+'개')+note('I로 소자나 하위 셀을 배치하고 P로 배선하세요.'):
-  info('소자',mosCount(c,s.symbols)+' MOS')+info('핀',c.pins.length)+(c.instances?.length?info('인스턴스',c.instances.length+'개'):note('I로 하위 셀을 배치하거나 소자를 선택해 W와 L을 조정하세요.'));
+  info('소자',mosCount(c,s.symbols)+' MOS')+info('핀',c.pins.length)+(c.instances?.length?info('인스턴스',c.instances.length+'개'):note('I로 하위 셀을 배치하거나 소자를 선택해 W, L, 핑거 수를 조정하세요.'));
  const a=c[z.key][z.i],d=z.key==='devices',l=z.key==='rects'||z.key==='labels';
  if(z.key==='paths')return pathPanel(a)+actions;
  if(z.key==='placements')return placementProps(a,z.i,actions);
  if(z.key==='instances'){
   const g=nets(c,s.symbols);
   return info('참조 셀',a.cell)+'<label class="field">이름<input id="instanceName" maxlength="32" value="'+a.name+'"></label>'+
-   '<button class="full" data-down="'+z.i+'">하위 회로 열기 ↘</button>'+
+   (basicMOS(a.cell)?schematicMOS(a):'<button class="full" data-down="'+z.i+'">하위 회로 열기 ↘</button>')+
    '<button class="full" id="flip">좌우 반전 '+(a.flip?'✓':'')+'</button>'+
    instancePins(a,s.symbols).map(p=>info(p.name,g.name(p.x,p.y,a.name+'.'+p.name))).join('')+actions
  }
@@ -498,7 +606,7 @@ function properties(){
  }
  if(z.key==='wires')html+=note('끝점의 노란 핸들을 드래그해 길이를 조절하세요.');
  if(z.key==='rects')html+=info('가로 × 세로',((a[3]-a[1])/100).toFixed(2)+' × '+((a[4]-a[2])/100).toFixed(2)+' µm')+sizing;
- if(d)html+=field('W (µm)','w',a.w,.42,10,.01)+field('L (µm)','l',a.l,.15,8,.01);
+ if(d)html+=schematicMOS(a);
  if(l){
   const rect=z.key==='rects';
   for(const [j,key] of (rect?['X₁','Y₁','X₂','Y₂']:['X','Y']).entries()){
@@ -538,10 +646,10 @@ function inspector(){
  if(s.view==='layout'){
   if(s.tool==='ruler')h+=rulerPanel();
   if(s.tool==='path')h+=pathPanel();
-  if(r.drc?.count)h+=block('DRC · '+r.drc.count+'건',r.drc.issues.map((i,j)=>'<button class="issue" data-issue="'+j+'">'+esc(i.reason)+'</button>').join('')||note('magic.log 확인'));
   if(s.tool==='instance')h+=layoutPalette();
   else if(!['ruler','path'].includes(s.tool))h+=block(s.sel?.key==='paths'?'Path 속성':s.sel?.key==='placements'?'인스턴스 속성':'레이아웃 속성',properties())+
    (!s.selection.length&&s.tool==='select'?layoutChildren():'');
+  if(r.drc?.count&&s.tool!=='instance')h+=block('DRC · '+r.drc.count+'건',r.drc.issues.map((i,j)=>'<button class="issue" data-issue="'+j+'">'+esc(i.reason)+'</button>').join('')||note('magic.log 확인'));
   if(s.tool!=='instance')h+=block('레이어','<div class="pair">'+Object.entries(colors).map(([k,v])=>'<button class="layer '+(k===s.layer?'on':'')+'" data-layer="'+k+'" title="'+k+'"><i class="sw" style="background:'+v+'"></i>'+k+'</button>').join('')+'</div>');
  }
  if(s.view==='report'){
@@ -568,9 +676,10 @@ function render(){
  if(location.hash!==hash)history.replaceState(null,'',hash);
  updateSymbol();library();toolbar();inspector();summary();draw()
 }
-document.addEventListener('click',e=>{
+document.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el||s.busy)return;
  const d=el.dataset;
+ if(el.id==='showMOS'){await mosPending;if(el.isConnected)showMOS();return}
  if(d.view)view(d.view);
  if(el.id==='clearRulers')eraseRuler();
  if(d.erase!==undefined)eraseRuler(Number(d.erase));
@@ -581,7 +690,7 @@ document.addEventListener('click',e=>{
  }
  if(d.down!==undefined)descend(Number(d.down));
  if(d.up!==undefined)ascend(Number(d.up));
- if(d.master){s.master=d.master;s.source=d.source||'';s.preview=null;render()}
+ if(d.master){setMaster(d.master,d.source||'',d.dev===undefined?null:Number(d.dev));render();$('inspector').scrollTop=0}
  if(d.focuspin!==undefined&&s.sel?.key==='placements'){
   const [,,x,y]=portsOf(s.cell.placements[s.sel.i],s.layouts)[Number(d.focuspin)];
   focusBox([x-140,y-140,x+140,y+140])
@@ -619,7 +728,11 @@ document.addEventListener('click',e=>{
  const fn={shrink:()=>grow(-1),grow:()=>grow(1),help:()=>$('modal').showModal(),new:()=>copyCell(true),clone:()=>copyCell(false),run:()=>run('all'),save:()=>wait(save),undo:()=>undo(),redo:()=>undo(true),remove};
  if(el.id&&Object.hasOwn(fn,el.id))fn[el.id]()
 });
+document.addEventListener('focusout',e=>{
+ if(e.target.dataset.mos)e.target.editing=false
+});
 document.addEventListener('input',e=>{
+ if(e.target.dataset.mos&&!s.busy)mosPending=editMOS(e.target);
  if(s.tool==='path'&&e.target.id==='pathWidth'&&e.target.validity.valid){
   editPath('width',Math.round(e.target.valueAsNumber*100))
  }
@@ -645,7 +758,19 @@ document.addEventListener('change',e=>{
   const i=s.sel.i,name=el.value.trim(),key=uses();
   if(!/^X[A-Za-z0-9_]{1,31}$/.test(name)||/^XM\d+$/i.test(name)||instanceName(s.cell,name,i,key)!==name){
    toast('중복되지 않는 X로 시작하는 이름을 입력하세요. XM + 숫자는 MOS 전용입니다.');render()
-  }else change(c=>c[key][i].name=name)
+  }else change(c=>{
+   const item=c[key][i];
+   const peer=basicMOS(item.cell)&&partner(c,item,key);
+   if(peer){
+    const other=key==='placements'?'instances':'placements';
+    if(instanceName(c,name,c[other].indexOf(peer),other)!==name)throw Error('반대 뷰에서 이미 쓰는 인스턴스 이름입니다.');
+    peer.name=name
+   }
+   if(key==='placements'){
+    for(const d of c.devices)if(d.layoutName===item.name)d.layoutName=name
+   }
+   item.name=name
+  })
  }
  if(el.id==='pinRole'){s.pinRole=el.value;s.roleChosen=true}
  if(el.id==='step'){
@@ -668,8 +793,7 @@ document.addEventListener('change',e=>{
   if(Object.hasOwn(s.cell.test,k))change(c=>c.test[k]=v);
   else if(s.sel){
    const {key,i}=s.sel;
-   if(key==='devices')change(c=>c.devices[i][k]=v);
-   else if(key==='placements')change(c=>c.placements[i][k]=Math.round(v*100));
+   if(key==='placements')change(c=>c.placements[i][k]=Math.round(v*100));
    else{
     const copy=[...s.cell[key][i]];copy[k]=Math.round(v*100);
     if(key==='rects'&&(copy[1]>=copy[3]||copy[2]>=copy[4])){toast('끝 좌표가 시작 좌표보다 커야 합니다.');render();return}
@@ -715,6 +839,7 @@ document.addEventListener('keydown',e=>{
   if(s.start)tool('ruler');else if(!e.repeat&&s.rulers.length)eraseRuler(-1);
   return
  }
+ if(editing&&k==='q'&&$('mosEditor')){$('mosEditor').querySelector('input').select();e.preventDefault();return}
  if(editing&&k==='i')tool('instance');
  if(isLayout()&&k==='r')rotatePlacement();
  if(s.view==='sch'&&k==='w')tool('wire');

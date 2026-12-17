@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import {mosKey,mosParams,validParams,totalWidth,variant} from './ui/mos.js';
 import {
-  atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced,
+  retuneMOS,atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced,
   measure,rulerPoint,rulerStep
 } from './ui/physical.js';
 import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath} from './ui/path.js';
@@ -278,4 +279,57 @@ test('near-axis clicks avoid tiny jogs, Shift locks an axis and Alt preserves gr
   assert.deepEqual(pathPoint([98,27],[0,0],2,true),[98,0]);
   assert.deepEqual(pathPoint([101,51],[100,0],2,false,true),[101,51]);
   assert.deepEqual(pathPoint([102,6],[0,0],2),[102,6]);
+});
+
+test('MOS input and geometry keys share the 0.01 µm grid and integer finger counts',()=>{
+  const p=mosParams({w:1.2,l:.18,nf:4});
+  assert.equal(totalWidth(p),'4.80');
+  assert.equal(mosKey('nmos',p),'_nmos_w120_l18_f4');
+  assert.equal(variant({cell:'nmos'}),'nmos');
+  assert.equal(mosParams({w:.42,l:.15}).nf,1);
+  for(const d of [p,{w:.42,l:.15,nf:1},{w:10,l:8,nf:16}])assert.ok(validParams(d));
+  for(const patch of [{nf:1.1},{nf:0},{nf:17},{w:.419},{l:.155},{w:NaN},{l:9}]){
+    assert.ok(!validParams({...p,...patch}))
+  }
+});
+
+test('MOS retuning updates only the paired symbol, retains anchor, and moves actual ports',()=>{
+  const p={w:1.3,l:.25,nf:6};
+  const lib={nmos:drawing('nmos'),[mosKey('nmos',p)]:{
+    rects:[['ndiff',10,20,850,320]],labels:[['G','metal1',123,280]],placements:[]
+  }};
+  for(const orient of Object.keys(matrices)){
+    const c={devices:[],instances:[{name:'Xn',cell:'nmos'}],
+      placements:[{name:'XN',...atCorner('nmos',lib,-50,20,orient)}]};
+    const clip=clipboard(c,[ref('placements',0)],'layout');
+    paste(c,clip,1500,0);
+    const copy=structuredClone(c.placements[1]);
+    retuneMOS(c,'instances',0,p,lib);
+    assert.deepEqual(c.placements[0].params,p);
+    assert.deepEqual(c.placements[1],copy);
+    const first=c.placements[0];
+    assert.deepEqual(bounds(first,lib).slice(0,2),[-50,20]);
+    assert.deepEqual(shapesOf(first,lib).rects[0].slice(1),bounds(first,lib));
+    assert.deepEqual(portsOf(first,lib),[['G','metal1',...transform(first,123,280)]]);
+    const dest={devices:[],instances:[],placements:[]};
+    paste(dest,clipboard(c,[ref('placements',0)],'layout'),100,200);
+    assert.deepEqual(dest.placements[0].params,p);
+    assert.notEqual(dest.placements[0].params,first.params);
+    retuneMOS(c,'placements',0,p,lib);
+    assert.deepEqual(c.instances[0].params,p);
+    assert.notEqual(c.instances[0].params,first.params)
+  }
+});
+
+test('linking a primitive MOS to a placement survives edits and is removed on copy or deletion',()=>{
+  const p={w:1.2,l:.18,nf:4},lib={nmos:drawing('nmos'),[mosKey('nmos',p)]:drawing('nmos')};
+  const c={devices:[{kind:'nmos',layoutName:'X_M1',w:1,l:.15,x:0,y:0}],
+    placements:[{name:'X_M1',...atCorner('nmos',lib,0,0)}]};
+  retuneMOS(c,'placements',0,p,lib);
+  assert.deepEqual(mosParams(c.devices[0]),p);
+  paste(c,clipboard(c,[ref('devices',0)],'sch'),100,0);
+  assert.equal(c.devices[1].layoutName,undefined);
+  removeItems(c,[ref('placements',0)]);
+  assert.equal(c.devices[0].layoutName,undefined);
+  assert.deepEqual(mosParams(c.devices[0]),p)
 });

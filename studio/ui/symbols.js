@@ -1,3 +1,4 @@
+import {mosLabel} from './mos.js';
 import {instancePins,roleOf} from './edit.js';
 
 export const kinds={block:'블록',inv:'인버터',tg:'Transmission Gate',latch:'D 래치',dff:'D 플립플롭'};
@@ -64,7 +65,7 @@ export function artwork(cell,sym,instance,selected,k){
   const label=(x,y,text,size=13,color='#e0f0ff',anchor='middle')=>
     '<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'" font-size="'+size+'" font-weight="600" fill="'+color+'">'+text+'</text>';
   const path=(d,color=ink,bg='none')=>'<path d="'+d+'" stroke="'+color+'" stroke-width="'+line+'" fill="'+bg+'" stroke-linejoin="round"/>';
-  let b='<g><title>'+[instance?.name,cell].filter(Boolean).join(' · ')+'</title>';
+  let b='<g><title>'+[instance?.name,cell,instance?.params&&mosLabel(instance.params)].filter(Boolean).join(' · ')+'</title>';
   const standard=ports.every(p=>['left','right'].includes(p.side)?p.y===0:p.x===0);
   if(kind==='inv'&&standard){
     b+='<g transform="scale('+dir+' 1)">';
@@ -77,6 +78,10 @@ export function artwork(cell,sym,instance,selected,k){
       b+=path('M-24 -22 L24 22 V-22 L-24 22 Z',ink,'#1c4450');
       b+=path('M-34 0 H-24 M24 0 H34 M0 -13 V-24 M0 13 V24');
       b+='<circle cx="0" cy="-10" r="3" stroke="'+ink+'" stroke-width="1.6" fill="'+fill+'"/>';
+    }else if(instance?.params){
+      const p=instance.params;
+      b+=label(0,-9,cell.toUpperCase()+' ×'+p.nf,Math.min(19,Math.max(15,12/k)),ink);
+      b+=label(0,21,'W '+p.w+'  L '+p.l,Math.min(16,Math.max(12,10/k)),'#c3d9ee');
     }else{
       const n=Math.max(7,Math.floor((w*2-55)/9));
       b+=label(0,4,short(cell,n),Math.min(19,Math.max(15,12/k)),ink);

@@ -1,3 +1,4 @@
+import {mosLabel} from './mos.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
 import {atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
@@ -104,7 +105,7 @@ function mos({x,y,kind,w,l},i){
  const p=kind==='pmos',color=chosen('devices',i)?'#ffed76':p?'#bcabff':'#71baff';
  const k=z.k,sz=clamp(10*k,10,17);
  hit('devices',i,X(x-19),Y(y-24),X(x+23),Y(y+24));
- const spec='W '+w+'  L '+l;
+ const spec=mosLabel(s.cell.devices[i]||{w,l});
  let b='<g transform="translate('+X(x)+' '+Y(y)+') scale('+k+')" fill="none" stroke="'+color+'" stroke-width="'+clamp(2.3/k,1.1,3.3)+'" stroke-linejoin="round">'+
  '<path d="M20 -30V-16H0V16H20V30 M0 0H20 M-6 -15V15 M-20 0H'+(p?-14:-6)+'"/>'+
  (p?'<circle cx="-10" cy="0" r="4"/>':'')+
@@ -155,7 +156,7 @@ function circuit(){
   else hit('pins',i,a-(right?6:w),t-8,a+(right?w:6),t+8)
  });
  if(s.tool==='instance'&&s.master&&s.preview){
-  b+=instance({cell:s.master,x:s.preview[0],y:s.preview[1],flip:s.flip,name:'X…'},-1,true)
+  b+=instance({cell:s.master,x:s.preview[0],y:s.preview[1],flip:s.flip,name:'X…',params:s.mosDraft},-1,true)
  }
  if(s.tool==='wire'&&s.preview&&s.start)for(const [x,y,u,v] of route(s.start,s.preview))b+=line(X(x),Y(y),X(u),Y(v),amber,2,'stroke-dasharray="6 4"');
  return b
@@ -177,7 +178,7 @@ function mask(item,i,ghost=false,rowTop=null,side=null){
  if(!ghost)hit('placements',i,a,t,a+w,t+h);
  if(s.tool==='ruler')rulerBoxes.push([x,y,u,v]);
  const color=selected?amber:'#7edeca';
- let b='<g opacity="'+(ghost?.6:1)+'"><title>'+item.name+' · '+item.cell+'</title>';
+ let b='<g opacity="'+(ghost?.6:1)+'"><title>'+item.name+' · '+item.cell+(item.params?' · '+mosLabel(item.params):'')+'</title>';
  b+=rect(a,t,w,h,'#1a3442',color,'fill-opacity="'+(s.levels?.16:.58)+'" stroke-opacity=".8" stroke-dasharray="4 3"');
  const {rects,frames}=shapesOf(item,s.layouts,s.levels);
  for(const r of rects.sort((p,q)=>order.indexOf(p[0])-order.indexOf(q[0])))b+=painted(r,false,true);
@@ -191,7 +192,7 @@ function mask(item,i,ghost=false,rowTop=null,side=null){
    if(label.length*6<width+4)b+=text(X((l+right)/2),t+h+21,label,'#a6bddd',11,'middle')
   }
  }
- const full=item.name+'  /  '+item.cell;
+ const full=item.name+' / '+item.cell+(item.params?' ×'+item.params.nf:'');
  const label=side!==null||w>full.length*7+14?full:item.name;
  const mid=a+w/2,tw=label.length*7.2+12;
  if(side!==null&&w>18){
@@ -271,7 +272,7 @@ function physical(){
  const left=boxes.length?X(Math.min(...boxes.map(box=>box[0])))-20:0;
  items.forEach((p,i)=>{
   const [x,bottom,,top]=boxes[i],max=rows.get(bottom);
-  const side=s.layouts[p.cell].mos&&X(x)-left<90&&left>(p.name.length+p.cell.length+5)*7.2+20;
+  const side=s.layouts[p.cell].mos&&X(x)-left<90&&left>(p.name.length+p.cell.length+(p.params?9:5))*7.2+20;
   b+=mask(p,i,false,(max-top)*z.k<180?Y(max):null,side?left:null)
  });
  c.rects.map((r,i)=>[r,i]).sort((a,b)=>order.indexOf(a[0][0])-order.indexOf(b[0][0])).forEach(([r,i])=>{
@@ -284,7 +285,7 @@ function physical(){
   if(chosen('placements',i)||s.levels===0||z.k>.56||s.tool==='path'||(s.layouts[p.cell].mos&&z.k>=.38))b+=maskPorts(p)
  });
  if(s.tool==='instance'&&s.master&&s.preview){
-  const draft=atCorner(s.master,s.layouts,...s.preview,s.orient);
+  const draft=atCorner(s.master,s.layouts,...s.preview,s.orient,s.mosDraft);
   b+=mask({...draft,name:s.source||'X…'},-1,true)
  }
  c.labels.forEach((p,i)=>{
