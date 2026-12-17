@@ -100,7 +100,7 @@ def resolve(name, top, library, physical=False):
         for inst in c.get(field, []):
             child = inst["cell"]
             if physical:
-                if child not in library or not (library[child]["rects"] or library[child].get("placements")):
+                if child not in library or not (library[child]["rects"] or library[child].get("paths") or library[child].get("placements")):
                     raise ValueError(f"{key} / {inst['name']} · {child} 레이아웃이 비어 있습니다.")
             elif child not in library or not library[child]["pins"]:
                 raise ValueError(f"{key} / {inst['name']} · {child} 셀이나 핀이 없습니다.")

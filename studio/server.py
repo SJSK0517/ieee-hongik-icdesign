@@ -71,7 +71,7 @@ def process(action,body):
         if not cell["pins"]:
             parents=[n for n,c in library.items() if any(i["cell"]==name for i in c.get("instances",[]))]
             engine.require(not parents, "이 셀을 참조하는 상위 셀이 있습니다. 마지막 핀을 삭제할 수 없습니다. " + ", ".join(parents))
-        if not cell["rects"] and not cell.get("placements"):
+        if not cell["rects"] and not cell.get("paths") and not cell.get("placements"):
             users=[n for n,c in library.items() if any(i["cell"]==name for i in c.get("placements",[]))]
             engine.require(not users,"상위 셀에서 사용하는 레이아웃을 비울 수 없습니다. " + ", ".join(users))
         library[name]=cell
@@ -106,7 +106,8 @@ def process(action,body):
             store(state,{"revision":rev,"results":result})
     files=sorted(file for file in EXPORTS if result and (folder/file).is_file())
     return {"name":name,"cell":cell,"revision":rev,"results":result,"files":files,
-            "layouts":{n:{"rects":c["rects"],"labels":c["labels"],"placements":c.get("placements",[])}
+            "layouts":{n:{"rects":list(engine.layout_rects(c)),"labels":c["labels"],"placements":c.get("placements",[]),
+                      "mos":c["devices"][0] if len(c["devices"])==1 and n in ("nmos","pmos") else None}
                        for n,c in library.items()},
             "cells":sorted(library),"symbols":{n:hierarchy.symbol(n,c) for n,c in library.items()}}
 
@@ -128,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:

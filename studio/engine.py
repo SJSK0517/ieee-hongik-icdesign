@@ -17,6 +17,7 @@ MAGIC = str(Path.home() / 'ieee-tools/bin/magic')
 ENV = dict(os.environ, PDK_ROOT=str(ROOT), PDK="sky130A", PDKPATH=str(PDK),
            MAGIC_RCFILE=str(TECH / "magic/sky130A.magicrc"), LC_ALL="C.UTF-8")
 LAYERS = "nwell psubdiff nsubdiff ndiff pdiff poly locali metal1 metal2 psubdiffcont nsubdiffcont polycont ndiffc pdiffc viali via1".split()
+PATH_LAYERS = ("locali","metal1","metal2","poly")
 PIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 PIN_ROLES = {"pulse","clock","clock_b","high","low","probe","out","io","power","ground"}
 
@@ -33,8 +34,24 @@ def coords(values, grid=1):
     require(all(type(v) is int and abs(v) <= 20000 and v % grid == 0 for v in values),
             "좌표 또는 그리드 오류")
 
+def path_rects(path):
+    """Manhattan path with square caps. Odd widths extend one extra grid unit to +X/+Y."""
+    points=path["points"]
+    lo=path["width"]//2
+    hi=path["width"]-lo
+    for (x,y),(u,v) in zip(points,points[1:]):
+        require((x==u) != (y==v),"Path는 길이가 있는 수평·수직 선분으로 그리세요.")
+        yield [path["layer"],min(x,u)-lo,min(y,v)-lo,max(x,u)+hi,max(y,v)+hi]
+
+
+def layout_rects(c):
+    yield from c["rects"]
+    for path in c.get("paths",[]):
+        yield from path_rects(path)
+
+
 def validate(c):
-    require(set(c)-{"instances","symbol","placements"}=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
+    require(set(c)-{"instances","symbol","placements","paths"}=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
     for k,limit in (("devices",80),("wires",600),("rects",1200)):
         require(isinstance(c[k],list) and len(c[k]) <= limit, f"{k} 개수 초과")
     for d in c["devices"]:
@@ -60,7 +77,21 @@ def validate(c):
             else:
                 require(pin_role(row,c["test"]) in PIN_ROLES,"핀 역할 오류")
             coords(row[-2:],10 if k=="pins" else 1)
-    for layer,x,y,u,v in c["rects"]:
+    paths=c.get("paths",[])
+    require(isinstance(paths,list) and len(paths)<=600,"Path 목록 오류 · 최대 600개")
+    segments=0
+    for p in paths:
+        require(isinstance(p,dict) and set(p)=={"layer","width","points"} and
+                p["layer"] in PATH_LAYERS,"Path 레이어 또는 형식 오류")
+        require(type(p["width"]) is int and 1<=p["width"]<=10000,"배선 폭은 0.01~100 µm입니다.")
+        pts=p["points"]
+        require(isinstance(pts,list) and 2<=len(pts)<=601,"Path 점 개수 오류")
+        segments+=len(pts)-1
+        require(segments<=2400,"Path 선분은 최대 2400개입니다.")
+        for point in pts:
+            require(isinstance(point,list) and len(point)==2,"Path 좌표 오류")
+            coords(point)
+    for layer,x,y,u,v in layout_rects(c):
         coords([x,y,u,v])
         require(layer in LAYERS and x<u and y<v,"도형 오류")
     hierarchy.validate(c)
@@ -106,7 +137,7 @@ def paint_cell(c,base):
         transform=f" {op} 0 0" if op else ""
         lines.append(f"getcell hc_{inst['cell']} child 0 0 parent {inst['x']} {inst['y']}{transform}")
         lines.append(f"identify {inst['name']}")
-    for layer,x,y,u,v in sorted(c["rects"],key=lambda z: LAYERS.index(z[0])):
+    for layer,x,y,u,v in sorted(layout_rects(c),key=lambda z: LAYERS.index(z[0])):
         lines.extend([f"box values {x} {y} {u} {v}",f"paint {layer}"])
     for i,(pin,layer,x,y) in enumerate(c["labels"],1):
         lines.extend([f"box values {x} {y} {x} {y}", f"label {pin} center {layer}",f"port make {i}"])
@@ -184,7 +215,7 @@ def netlist(work,c,name="design",children=None):
     return top
 
 def extract(work,c,children=None):
-    require(c["rects"] or c.get("placements"),"레이아웃에 도형이 없습니다.")
+    require(c["rects"] or c.get("paths") or c.get("placements"),"레이아웃에 도형이 없습니다.")
     children=children or {}
     script=layout(c,children)
     (work/"layout.tcl").write_text(script)

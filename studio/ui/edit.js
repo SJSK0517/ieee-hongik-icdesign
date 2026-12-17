@@ -1,3 +1,4 @@
+import {stretchPath} from './path.js';
 // Pin and geometry operations shared by the inspector, canvas and keyboard.
 export const roles = {
   pulse:'입력 · 펄스', clock:'클럭 · EN', clock_b:'반전 클럭', high:'입력 · 1', low:'입력 · 0',
@@ -59,11 +60,13 @@ export function rename(c,key,i,name) {
 }
 export function shift(item,key,dx,dy) {
   if(key==='devices'||key==='instances'||key==='placements')return {...item,x:item.x+dx,y:item.y+dy};
+  if(key==='paths')return {...item,points:item.points.map(([x,y])=>[x+dx,y+dy])};
   const a=[...item],n=['wires','rects'].includes(key)?4:2;
   for(let j=a.length-n;j<a.length;j+=2){a[j]+=dx;a[j+1]+=dy}
   return a;
 }
 export function handles(key,item) {
+  if(key==='paths')return item.points.map(([x,y],i)=>[x,y,i]);
   if(key==='wires'){
     const [x,y,u,v]=item;
     return [[x,y,'a'],[u,v,'b']];
@@ -73,6 +76,7 @@ export function handles(key,item) {
   return [[x,y,'sw'],[m,y,'s'],[u,y,'se'],[u,n,'e'],[u,v,'ne'],[m,v,'n'],[x,v,'nw'],[x,n,'w']];
 }
 export function resize(key,item,edge,[x,y]) {
+  if(key==='paths')return stretchPath(item,edge,[x,y]);
   const a=[...item];
   if(key==='wires'){
     const k=edge==='a'?0:2;
@@ -100,7 +104,7 @@ export function clipboard(c,selection,view) {
   });
   const {key,item}=parts[0];
   const anchor=key==='devices'||key==='instances'||key==='placements'?[item.x,item.y]:key==='wires'?item.slice(0,2):
-    key==='rects'?item.slice(1,3):item.slice(-2);
+    key==='paths'?item.points[0]:key==='rects'?item.slice(1,3):item.slice(-2);
   return {view,anchor,parts};
 }
 export function paste(c,clip,dx,dy) {
@@ -111,6 +115,7 @@ export function paste(c,clip,dx,dy) {
       c[key]??=[];
       copy.name=instanceName(c,copy.name,-1,key)
     }
+    if(key==='paths')c.paths??=[];
     if(key==='pins'||key==='labels')copy[0]=newName(c[key],copy[0]);
     if(key==='pins' && ['pulse','probe','clock','clock_b'].includes(copy[1]) && c.pins.some(p=>roleOf(p,c)===copy[1]))
       copy[1]=copy[1]==='probe'?'out':'high';

@@ -5,6 +5,7 @@ import {
   atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced,
   measure,rulerPoint,rulerStep
 } from './ui/physical.js';
+import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath} from './ui/path.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {
   canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -229,4 +230,52 @@ test('ruler resolves the DFF latch width, spacing and mirrored TG edges at diffe
     assert.equal(measure(edge(3000),edge(3360)).distance,'3.60');
     assert.deepEqual(rulerPoint([2480-1/k,600],[fb.box],6/k).point,[2480,600]);
   }
+});
+
+test('orthogonal paths use square end caps and retain exact odd widths',()=>{
+  const p=extendPath([[-100,0]],[20,-80]);
+  assert.deepEqual(p,[[-100,0],[20,0],[20,-80]]);
+  assert.deepEqual(extendPath([[-100,0]],[20,-80],true),[[-100,0],[-100,-80],[20,-80]]);
+  assert.deepEqual(extendPath(p,[20,-80]),p);
+  assert.deepEqual(compactPath([[0,0],[2,0],[10,0],[10,-1]]),[[0,0],[10,0],[10,-1]]);
+  assert.deepEqual(compactPath([[0,0],[2,0],[1,0]]),[[0,0],[2,0],[1,0]]);
+  assert.equal(pathLength(p),200);
+  const path={points:p,layer:'metal1',width:15};
+  assert.deepEqual(pathRects(path),[['metal1',-107,-7,28,8],['metal1',13,-87,28,8]]);
+  assert.throws(()=>checkPath({...path,width:0}));
+  assert.throws(()=>checkPath({...path,points:[[0,0],[0,20000]]}));
+});
+
+test('paths can be copied, moved, corner-stretched and deleted as units',()=>{
+  const inv=drawing('path_inv'),p=inv.paths[0],before=structuredClone(inv);
+  const clip=clipboard(inv,[ref('paths',0)],'layout');
+  assert.deepEqual(clip.anchor,[80,200]);
+  const placed=paste(inv,clip,50,50);
+  moveItems(inv,placed,10,-10,false);
+  assert.deepEqual(inv.paths.at(-1).points,[[140,240],[140,90],[340,90]]);
+  assert.deepEqual(resize('paths',p,1,[110,60]).points,[[110,200],[110,60],[280,60]]);
+  assert.deepEqual(resize('paths',p,0,[110,260]).points,[[80,260],[80,50],[280,50]]);
+  assert.equal(resize('paths',p,1,[280,50]),null);
+  removeItems(inv,placed);
+  assert.deepEqual(inv,before);
+  const dest=cell();
+  paste(dest,clip,0,0);
+  assert.deepEqual(dest.paths,[p]);
+});
+
+test('path snaps to matching MOS ports and existing bends in layout coordinates',()=>{
+  const lib={nmos:drawing('nmos'),pmos:drawing('pmos')},inv=drawing('path_inv');
+  const ports=inv.placements.flatMap(i=>portsOf(i,lib));
+  assert.deepEqual(pathPin([150,462],2,ports,inv.paths,'metal1'),[150,460]);
+  assert.deepEqual(pathPin([150,342],2,ports,inv.paths,'metal1'),[150,340]);
+  assert.deepEqual(pathPin([280,52],2,[],inv.paths,'metal1'),[280,50]);
+  assert.equal(pathPin([150,460],2,ports,inv.paths,'metal2'),null);
+  assert.equal(pathPin([160,464],2,ports,inv.paths,'metal1'),null);
+});
+
+test('near-axis clicks avoid tiny jogs, Shift locks an axis and Alt preserves grid clicks',()=>{
+  assert.deepEqual(pathPoint([101,51],[100,0],2),[100,51]);
+  assert.deepEqual(pathPoint([98,27],[0,0],2,true),[98,0]);
+  assert.deepEqual(pathPoint([101,51],[100,0],2,false,true),[101,51]);
+  assert.deepEqual(pathPoint([102,6],[0,0],2),[102,6]);
 });

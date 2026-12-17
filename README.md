@@ -28,6 +28,10 @@ python3 -B studio/server.py
 - `inv`와 `nand2`에서 DC 스윕과 전파 지연을 확인합니다.
 - [Transmission gate](http://127.0.0.1:8766/#tg/wave), [D 래치](http://127.0.0.1:8766/#d_latch/wave), [상승 에지 DFF](http://127.0.0.1:8766/#dff/wave)를 같은 데이터 패턴으로 구동해 전달과 저장 동작을 비교합니다. [실습 가이드](studio/README.md)에 회로 구성, 파형 읽는 법, DRC·LVS 오류 재현 방법이 있습니다.
 
+### MOS 인스턴스와 Path 배선
+
+[Path 인버터](http://127.0.0.1:8766/#path_inv/layout)에서 **I**로 기본 NMOS·PMOS를 배치하고 **P**로 직각 배선을 그릴 수 있습니다. 오른쪽에서 폭과 레이어를 지정하고 끝점을 더블클릭해 완료합니다. **K**로 폭과 간격을 잽니다. [실습 안내](studio/README.md#mos-인스턴스와-path-배선)에서 단자 연결과 검증 방법을 확인할 수 있습니다.
+
 ### 레이아웃에서 하위 셀 재사용하기
 
 [계층형 DFF 레이아웃](http://127.0.0.1:8766/#hier_dff/layout)의 XMASTER와 XSLAVE는 같은 [8T 래치 레이아웃](http://127.0.0.1:8766/#hier_latch/layout)을 참조합니다. 각 래치는 두 TG와 두 인버터로 구성됩니다. DFF에는 클록 반전용 인버터가 하나 더 들어갑니다.
@@ -49,6 +53,6 @@ python3 -B studio/server.py
 - [studio/ui](studio/ui)에는 브라우저 편집기와 파형 뷰어가 있습니다.
 - [studio/server.py](studio/server.py)는 셀과 실행 결과를 관리하고 [studio/engine.py](studio/engine.py)는 설계 도구를 호출합니다.
 - [studio/cells](studio/cells)의 JSON 파일이 편집 원본입니다. `studio/results/`는 실행 시 만들어지며 Git에서 제외됩니다.
-- 저장소 루트에서 `python3 -B -m unittest discover -s studio -v`를 실행하면 실제 설계 도구로 아홉 예제와 오류 검출을 테스트합니다.
+- 저장소 루트에서 `python3 -B -m unittest discover -s studio -v`를 실행하면 실제 설계 도구로 열두 예제와 오류 검출을 테스트합니다.
 
 1.8 V CMOS 계층 회로도와 계층 레이아웃을 지원합니다. 웹 화면의 시뮬레이션은 회로도 기준입니다. 클록을 쓰는 일곱 예제의 회귀 테스트는 Magic의 LVS용 추출 넷리스트로도 동작을 검사합니다.
