@@ -1,4 +1,4 @@
-import {matrices,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient} from './physical.js';
+import {matrices,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
 import {instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
 import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
@@ -12,7 +12,8 @@ const description={
  dff:'마스터는 CLK가 낮을 때 열리고 슬레이브는 높을 때 열립니다. 첫 상승 에지부터 Q를 확인하세요.'
 };
 const engines={sim:'ngspice',drc:'Magic',lvs:'Netgen'};
-const hints={instance:'셀 선택 후 클릭으로 배치 · Esc 취소',select:'Shift 다중 선택 · 빈 곳 드래그 영역 선택 · C 복사 · S 늘이기',
+const hints={ruler:'Shift 수평·수직 · Alt 그리드 · Delete 최근 삭제 · Shift+K 전체 지우기 · Esc 종료',
+ instance:'셀 선택 후 클릭으로 배치 · Esc 취소',select:'Shift 다중 선택 · 빈 곳 드래그 영역 선택 · C 복사 · S 늘이기',
  copy:'복사할 대상을 클릭하고 새 위치를 클릭하세요.',paste:'복사본을 놓을 위치를 클릭하세요. · Esc 취소',
  stretch:'변·모서리 또는 배선 끝을 드래그 · 소자와 핀은 배선과 함께 이동',pan:'드래그 이동 · 휠 확대',
  wire:'시작점과 끝점 클릭 · Space 꺾기 · Esc 종료',rect:'드래그로 사각형 그리기 · 0.01 µm 단위',pin:'원하는 위치를 클릭해 핀 추가',
@@ -30,7 +31,10 @@ async function api(action,data){
 }
 function apply(data,changed=false){
  Object.assign(s,data);s.previewSymbol=null;s.symbolKey=null;s.saved=JSON.stringify(s.cell);
- if(changed){s.mode='tran';s.history=[];s.future=[];s.view='sch';s.log='';s.tool='select';s.sel=null;reset()}
+ if(changed){
+  if(!measurements.has(s.name))measurements.set(s.name,[]);
+  s.rulers=measurements.get(s.name);
+  s.mode='tran';s.history=[];s.future=[];s.view='sch';s.log='';s.tool='select';s.sel=null;reset()}
  if(!s.files.includes(s.log))s.log=s.files.includes('compare.out')?'compare.out':s.files[0]||'';
 }
 async function wait(fn,msg='저장 중'){
@@ -134,6 +138,40 @@ function rotatePlacement(orient){
   })
  }
 }
+// Keep annotations per cell in this tab, outside saved edits and verification.
+const measurements=new Map();
+function addRuler(start,end){
+ s.rulers.push([start,end]);
+ s.start=s.preview=null;
+ inspector();draw()
+}
+function eraseRuler(index){
+ if(index===undefined)s.rulers.length=0;
+ else s.rulers.splice(index,1);
+ if(s.tool==='ruler')s.start=s.drag=s.preview=null;
+ inspector();draw()
+}
+function readRuler(){
+ const active=s.start&&s.preview;
+ const pair=active?[s.start,s.preview]:s.rulers.at(-1);
+ const m=pair&&measure(...pair);
+ $('rulerValue').textContent=m?m.distance+' µm':'—';
+ $('rulerDelta').textContent=m?'ΔX '+m.dx+'   ΔY '+m.dy:'ΔX —   ΔY —';
+ $('rulerStatus').textContent=s.start?'끝점 선택':m?'최근 측정':'시작점 선택'
+}
+function rulerPanel(){
+ const rows=s.rulers.map(([a,b],i)=>{
+  const m=measure(a,b);
+  return '<div class="ruler-row"><button data-distance="'+i+'" title="측정 구간 확대"><b>'+m.distance+' µm</b>'+
+   '<small>ΔX '+m.dx+'　ΔY '+m.dy+'</small></button>'+
+   '<button data-erase="'+i+'" aria-label="'+(i+1)+'번 측정선 삭제">×</button></div>'
+ }).reverse().join('');
+ const readout='<div class="ruler-display"><span id="rulerStatus"></span><b id="rulerValue"></b><small id="rulerDelta"></small></div>';
+ return block('거리 측정',readout+note('두 점을 클릭하거나 드래그하세요. 도형 경계에 붙으면 끝점이 네모로 표시됩니다.')+
+  '<div class="ruler-keys"><kbd>Shift</kbd> 수평·수직 고정<br><kbd>Alt</kbd> 그리드만 사용</div>')+
+  (rows?block('측정선 · '+s.rulers.length+'<button id="clearRulers" title="Shift+K">모두 지우기</button>',
+   '<div class="ruler-list">'+rows+'</div>'):'')
+}
 function layoutPalette(){
  const pending=unplaced(s.cell,s.layouts,s.name),list=masters();
  const button=(k,name,size)=>'<button class="hier-row '+(s.master===k&&s.source===name?'on':'')+'" data-master="'+k+'" data-source="'+name+'"><b>'+(name||k)+'</b><span>'+(name?k:size)+'</span></button>';
@@ -230,6 +268,7 @@ function view(v){
 function tool(mode){
  s.tool=mode;s.start=null;s.preview=null;s.drag=null;s.reverse=false;
  if(!['select','stretch'].includes(mode))s.sel=null;
+ if(mode==='ruler')$('inspector').scrollTop=0;
  if(mode==='instance'){
   const list=masters();
   if(!list.includes(s.master))s.master=list[0];
@@ -344,7 +383,7 @@ function toolbar(){
    t=btn('tran','과도 해석',true)+'<b>'+benches[s.cell.test.bench]+' · 21.5 ns</b><div class="space"></div><button data-zoom="fit">전체 구간</button>'
   }else t=btn('tran','과도 해석',s.mode==='tran')+btn('dc','DC 스윕',s.mode==='dc')+'<div class="space"></div><b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>　<b style="color:#ffbd68">━ '+esc(signalName('probe'))+'</b>'
  }else{
-  const list=layout?{select:'선택',pan:'이동',instance:'인스턴스 I',rect:'사각형',label:'포트'}:{select:'선택',pan:'이동',instance:'인스턴스 I',wire:'배선 W',pmos:'PMOS',nmos:'NMOS',pin:'핀'};
+  const list=layout?{select:'선택',pan:'이동',ruler:'Ruler K',instance:'인스턴스 I',rect:'사각형',label:'포트'}:{select:'선택',pan:'이동',instance:'인스턴스 I',wire:'배선 W',pmos:'PMOS',nmos:'NMOS',pin:'핀'};
   for(const [k,v] of Object.entries(list))t+=btn(k,v,s.tool===k);
   t+='<span class="separator"></span>'+btn('copy','복사 C',['copy','paste'].includes(s.tool))+btn('stretch','늘이기 S',s.tool==='stretch');
   if(s.clip?.view===s.view)t+=btn('paste','붙여넣기',s.tool==='paste');
@@ -443,9 +482,10 @@ function inspector(){
    '<button class="full" data-run="sim">▶ 시뮬레이션</button>');
  }
  if(s.view==='layout'){
+  if(s.tool==='ruler')h+=rulerPanel();
   if(r.drc?.count)h+=block('DRC · '+r.drc.count+'건',r.drc.issues.map((i,j)=>'<button class="issue" data-issue="'+j+'">'+esc(i.reason)+'</button>').join('')||note('magic.log 확인'));
   if(s.tool==='instance')h+=layoutPalette();
-  else h+=block(s.sel?.key==='placements'?'인스턴스 속성':'레이아웃 속성',properties())+
+  else if(s.tool!=='ruler')h+=block(s.sel?.key==='placements'?'인스턴스 속성':'레이아웃 속성',properties())+
    (!s.selection.length&&s.tool==='select'?layoutChildren():'');
   if(s.tool!=='instance')h+=block('레이어','<div class="pair">'+Object.entries(colors).map(([k,v])=>'<button class="layer '+(k===s.layer?'on':'')+'" data-layer="'+k+'" title="'+k+'"><i class="sw" style="background:'+v+'"></i>'+k+'</button>').join('')+'</div>');
  }
@@ -477,6 +517,13 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('button');if(!el||s.busy)return;
  const d=el.dataset;
  if(d.view)view(d.view);
+ if(el.id==='clearRulers')eraseRuler();
+ if(d.erase!==undefined)eraseRuler(Number(d.erase));
+ if(d.distance!==undefined){
+  const [[x,y],[u,v]]=s.rulers[Number(d.distance)];
+  s.start=s.preview=null;
+  focusBox([Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)])
+ }
  if(d.down!==undefined)descend(Number(d.down));
  if(d.up!==undefined)ascend(Number(d.up));
  if(d.master){s.master=d.master;s.source=d.source||'';s.preview=null;render()}
@@ -580,6 +627,16 @@ document.addEventListener('keydown',e=>{
  }
  if(e.ctrlKey&&['z','y'].includes(k)){e.preventDefault();undo(k==='y'||e.shiftKey);return}
  if(e.ctrlKey||e.altKey)return;
+ if(isLayout()&&k==='k'&&!e.metaKey){
+  e.preventDefault();
+  if(!e.repeat)e.shiftKey?eraseRuler():tool('ruler');
+  return
+ }
+ if(s.tool==='ruler'&&(k==='delete'||k==='backspace')){
+  e.preventDefault();
+  if(s.start)tool('ruler');else if(!e.repeat&&s.rulers.length)eraseRuler(-1);
+  return
+ }
  if(editing&&k==='i')tool('instance');
  if(isLayout()&&k==='r')rotatePlacement();
  if(s.view==='sch'&&k==='w')tool('wire');
@@ -590,7 +647,7 @@ document.addEventListener('keydown',e=>{
  if(k==='escape'){s.sel=null;tool('select')}if(k==='delete')remove();if(k==='f')fit();
  if(k===' '&&s.tool==='wire'){e.preventDefault();s.reverse=!s.reverse;draw()}
 });
-setup(s,{change,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
+setup(s,{change,addRuler,readRuler,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
 function fromLink(){
  const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|symbol|layout))?$/);
  openCell(entry?.[1]||'inv',entry?.[2])

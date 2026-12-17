@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced
+  atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced,
+  measure,rulerPoint,rulerStep
 } from './ui/physical.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {
@@ -190,4 +191,42 @@ test('layout copy and re-placement keep schematic instances independent and reje
   removeItems(c,[...selection,first]);
   assert.deepEqual(unplaced(c,layouts,'hier_dff').map(p=>p.name),['XMASTER']);
   assert.deepEqual(c.instances,before);
+});
+
+test('ruler keeps signed deltas and physical distance in micrometres',()=>{
+  assert.deepEqual(measure([-100,50],[200,-350]),{length:500,dx:'3.00',dy:'-4.00',distance:'5.000'});
+  assert.equal(measure([0,0],[0,1]).distance,'0.01');
+  assert.equal(measure([0,0],[1,1]).distance,'0.014');
+  assert.equal(measure([896,-120],[896,-120]).length,0);
+  for(const scale of [.02,.1,.38,1,1.1,4,8,12,24]){
+    const pitch=rulerStep(scale);
+    assert.ok(Number.isInteger(pitch)&&pitch*scale>=10&&pitch*scale<=25);
+  }
+});
+
+test('ruler snaps to finite edges, corners, and grid without inventing intersections',()=>{
+  const rect=[[0,0,100,100]];
+  assert.deepEqual(rulerPoint([98.4,45.9],rect,5),{edge:true,point:[100,46]});
+  assert.deepEqual(rulerPoint([98.2,1.7],rect,5),{edge:true,point:[100,0]});
+  assert.deepEqual(rulerPoint([103,-2],rect,5),{edge:true,point:[100,0]});
+  assert.deepEqual(rulerPoint([101,122.4],rect,5),{edge:false,point:[101,122]});
+  assert.deepEqual(rulerPoint([98.2,1.7],[],5),{edge:false,point:[98,2]});
+  const separate=[[0,0,10,10],[13,13,20,20]];
+  assert.deepEqual(rulerPoint([10,12],separate,5).point,[10,10]);
+  assert.deepEqual(rulerPoint([99,29],rect,5,[10,20],true).point,[100,20]);
+  assert.deepEqual(rulerPoint([31,99],rect,5,[20,30],true).point,[20,100]);
+  assert.deepEqual(rulerPoint([101,98],rect,5,[103,0],true),{edge:false,point:[103,98]});
+});
+
+test('ruler resolves the DFF latch width, spacing and mirrored TG edges at different zooms',()=>{
+  const [master,slave]=layouts.hier_dff.placements;
+  const rects=[bounds(master,layouts),bounds(slave,layouts)];
+  const fb=shapesOf(master,layouts).frames.find(a=>a.name==='XFB');
+  assert.deepEqual(fb.box,[2480,21,2800,1320]);
+  for(const k of [.12,1,8]){
+    const edge=x=>rulerPoint([x+1/k,1319],rects,6/k).point;
+    assert.equal(measure(edge(600),edge(3000)).distance,'24.00');
+    assert.equal(measure(edge(3000),edge(3360)).distance,'3.60');
+    assert.deepEqual(rulerPoint([2480-1/k,600],[fb.box],6/k).point,[2480,600]);
+  }
 });

@@ -68,3 +68,41 @@ export function unplaced(c,lib,root){
   return (c.instances||[]).filter(item=>canUse(lib,root,item.cell)&&
     !c.placements?.some(p=>p.name.toUpperCase()===item.name.toUpperCase()))
 }
+
+// Rulers use layout coordinates. Screen pixels only determine the snap radius.
+export function rulerPoint([x,y],boxes,radius,start,axis=false){
+  const vertical=axis&&start&&Math.abs(x-start[0])<Math.abs(y-start[1]);
+  const horizontal=axis&&start&&!vertical;
+  if(vertical)x=start[0];
+  if(horizontal)y=start[1];
+  let col,row;
+  const limit=radius*radius;
+  for(const [l,b,r,t] of boxes){
+    if(x<l-radius||x>r+radius||y<b-radius||y>t+radius)continue;
+    const a=x<(l+r)/2?l:r,c=y<(b+t)/2?b:t;
+    const px=Math.max(l,Math.min(x,r)),py=Math.max(b,Math.min(y,t));
+    const dx=(a-x)**2+(py-y)**2,dy=(px-x)**2+(c-y)**2;
+    if(!vertical&&(!horizontal||py===y)&&dx<=limit&&(!col||dx<col.dist)){
+      col={dist:dx,x:a,y:Math.round(py),b,t}
+    }
+    if(!horizontal&&(!vertical||px===x)&&dy<=limit&&(!row||dy<row.dist)){
+      row={dist:dy,x:Math.round(px),y:c,l,r}
+    }
+  }
+  // Combine perpendicular edges only where their finite segments meet.
+  if(col&&row&&col.x>=row.l&&col.x<=row.r&&row.y>=col.b&&row.y<=col.t){
+    return {point:[col.x,row.y],edge:true}
+  }
+  const best=col&&(!row||col.dist<=row.dist)?col:row;
+  return best?{point:[best.x,best.y],edge:true}:{point:[Math.round(x),Math.round(y)],edge:false}
+}
+export function measure([x,y],[u,v]){
+  const dx=u-x,dy=v-y,length=Math.hypot(dx,dy);
+  const um=n=>(n/100).toFixed(2);
+  return {length,dx:um(dx),dy:um(dy),distance:dx&&dy?(length/100).toFixed(3):um(length)}
+}
+// Keep the smallest tick at least ten pixels wide, in 1/2/5 decades.
+export function rulerStep(scale){
+  const min=Math.max(1,10/scale),decade=10**Math.floor(Math.log10(min));
+  return [1,2,5,10].find(n=>n*decade>=min)*decade
+}

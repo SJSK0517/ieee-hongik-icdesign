@@ -1,4 +1,4 @@
-import {atCorner,bounds,shapesOf,portsOf,canUse} from './physical.js';
+import {atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
 import {shift,handles,resize,roleOf,moveItems,paste,splitWires,instancePins,canPlace} from './edit.js';
 // World coordinates: Xschem units (Y down) and Magic lambda (Y up).
@@ -23,8 +23,20 @@ export function setup(state,actions){
  s=state;ui=actions;
  new ResizeObserver(()=>{views={};draw()}).observe(svg);
  svg.addEventListener('pointerdown',down);svg.addEventListener('pointermove',move);svg.addEventListener('pointerup',up);
- svg.addEventListener('pointercancel',()=>{s.drag=null;s.preview=null;draw()});
- svg.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1/1.22:1.22,...xy(e))},{passive:false});
+ svg.addEventListener('pointercancel',()=>{
+  if(s.drag?.type==='ruler')s.start=null;
+  s.drag=null;s.preview=null;draw()
+ });
+ svg.addEventListener('pointerleave',()=>{
+  if(!s.drag&&s.tool==='ruler'){rulerCursor=s.preview=null;drawRulers()}
+ });
+ for(const event of ['keydown','keyup'])document.addEventListener(event,e=>{
+  if(s.tool==='ruler'&&s.preview&&rulerCursor&&['Shift','Alt'].includes(e.key))trackRuler(rulerCursor,e)
+ });
+ svg.addEventListener('wheel',e=>{
+  e.preventDefault();zoom(e.deltaY>0?1/1.22:1.22,...xy(e));
+  if(s.tool==='ruler')trackRuler(xy(e),e)
+ },{passive:false});
  svg.addEventListener('dblclick',()=>{if(s.view==='wave')fit()});
 }
 export function reset(){lastClick=null;views={};waveReset();s.drag=s.preview=s.start=null}
@@ -147,6 +159,7 @@ const order=Object.keys(colors);
 function painted([layer,x,y,u,v],selected=false,child=false){
  const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k,col=colors[layer],cut=order.indexOf(layer)>=9;
  if(a>W||t>H||a+w<0||t+h<0)return '';
+ if(s.tool==='ruler')rulerBoxes.push([x,y,u,v]);
  const opacity=cut?.9:layer==='nwell'?.12:child?.38:.5;
  let b=rect(a,t,w,h,col,selected?'#fff':col,'fill-opacity="'+opacity+'" stroke-width="'+(selected?2.5:clamp(z.k*4,.7,1.25))+'"'+(layer==='nwell'?' stroke-dasharray="6 3"':''));
  if(cut&&w>=2&&h>=2)b+=line(a,t,a+w,t+h,'#132338',1)+line(a+w,t,a,t+h,'#132338',1);
@@ -157,6 +170,7 @@ function mask(item,i,ghost=false,rowTop=null){
  const selected=ghost||chosen('placements',i),[x,y,u,v]=bounds(item,s.layouts);
  const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k;
  if(!ghost)hit('placements',i,a,t,a+w,t+h);
+ if(s.tool==='ruler')rulerBoxes.push([x,y,u,v]);
  const color=selected?amber:'#7edeca';
  let b='<g opacity="'+(ghost?.6:1)+'"><title>'+item.name+' · '+item.cell+'</title>';
  b+=rect(a,t,w,h,'#1a3442',color,'fill-opacity="'+(s.levels?.16:.58)+'" stroke-opacity=".8" stroke-dasharray="4 3"');
@@ -164,6 +178,7 @@ function mask(item,i,ghost=false,rowTop=null){
  for(const r of rects.sort((p,q)=>order.indexOf(p[0])-order.indexOf(q[0])))b+=painted(r,false,true);
  for(const frame of frames){
   const [l,bottom,right,top]=frame.box;
+  if(s.tool==='ruler')rulerBoxes.push(frame.box);
   const width=(right-l)*z.k;
   b+=rect(X(l),Y(top),width,(top-bottom)*z.k,'none','#8ca9cf','stroke-opacity=".65" stroke-dasharray="3 4"');
   if(!frame.nested&&width>22){
@@ -202,6 +217,7 @@ function maskPorts(item){
  return b
 }
 function physical(){
+ rulerBoxes=[];
  const c=s.cell;let b='';
  const items=(c.placements||[]).map((p,i)=>translated('placements',i,p));
  // Align titles across each row so routing above short cells stays visible.
@@ -244,6 +260,77 @@ function physical(){
  }
  const dist=[1,2,5,10,20,50,100,200,500,1000].find(v=>v*z.k>45)||1000;
  return b+line(23,H-24,23+dist*z.k,H-24,white,2)+text(23,H-33,dist/100+' µm',white,12)
+}
+// Only replace the overlay while tracking. Measurements never become cell geometry.
+const rulerColor='#ffda76';
+let rulerBoxes=[],rulerCursor=null;
+function dimension(a,b,live,labels){
+ const {length,distance}=measure(a,b);
+ if(!length)return '';
+ const x=X(a[0]),y=Y(a[1]),u=X(b[0]),v=Y(b[1]),size=length*z.k;
+ const cx=(u-x)/size,cy=(v-y)/size,color=live?'#fff2ba':rulerColor;
+ // Clip the tick range before generating SVG, including when deeply zoomed.
+ let lo=0,hi=size;
+ for(const [p,d,limit] of [[x,cx,W],[y,cy,H]]){
+  if(!d){if(p<0||p>limit)return '';continue}
+  const m=-p/d,n=(limit-p)/d;
+  lo=Math.max(lo,Math.min(m,n));hi=Math.min(hi,Math.max(m,n))
+ }
+ if(lo>hi)return '';
+ let html='';
+ if(x!==u&&y!==v){
+  html+=line(x,y,u,y,color,1,'stroke-dasharray="4 4" opacity=".64"')+
+   line(u,y,u,v,color,1,'stroke-dasharray="4 4" opacity=".64"')
+ }
+ const tick=(s,h)=>{
+  const px=x+cx*s,py=y+cy*s;
+  return line(px-cy*h,py+cx*h,px+cy*h,py-cx*h,color,h>6?2:1)
+ };
+ html+=line(x,y,u,v,'#0a1625',4,'opacity=".85"')+line(x,y,u,v,color,1.7);
+ const step=rulerStep(z.k)*z.k;
+ for(let i=Math.max(1,Math.ceil(lo/step));i*step<=hi&&i*step<size-5;i++){
+  html+=tick(i*step,i%5===0?5:2.5)
+ }
+ html+=tick(0,8)+tick(size,8);
+ const label=distance+' µm',width=label.length*7.6+16,mid=(lo+hi)/2;
+ const side=Math.abs(cx)<.55,mx=x+mid*cx,my=y+mid*cy;
+ // Leave instance names, port names and previous measurements readable.
+ const positions=side?[[width/2+12,0],[-width/2-12,0]]:[[0,-21],[0,-49],[0,21],[0,49]];
+ const [lx,ly]=positions.map(([dx,dy])=>[mx+dx,my+dy]).find(([px,py])=>
+  px>=width/2+4&&px<=W-width/2-4&&py>=15&&py<=H-15&&
+  !labels.some(h=>px+width/2+3>h.x&&px-width/2-3<h.u&&py+14>h.y&&py-14<h.v))||
+  [clamp(mx+positions[0][0],width/2+4,W-width/2-4),clamp(my+positions[0][1],15,H-15)];
+ labels.push({x:lx-width/2,y:ly-11,u:lx+width/2,v:ly+11});
+ return html+rect(lx-width/2,ly-11,width,22,'#251f17',color,'rx="4"')+text(lx,ly+4,label,color,13,'middle')
+}
+function drawRulers(){
+ const overlay=$('rulers');
+ if(!overlay)return;
+ const labels=hits.filter(h=>h.badge||h.key==='labels');
+ let b=s.rulers.map(([a,p])=>dimension(a,p,false,labels)).join('');
+ if(s.tool==='ruler'){
+  if(s.start){
+   if(s.preview)b+=dimension(s.start,s.preview,true,labels);
+   b+=dot(X(s.start[0]),Y(s.start[1]),3,rulerColor)
+  }
+  if(s.preview){
+   const x=X(s.preview[0]),y=Y(s.preview[1]);
+   b+=s.onEdge?rect(x-4,y-4,8,8,'#152235',rulerColor,'stroke-width="2"'):dot(x,y,3,rulerColor)
+  }
+  ui.readRuler()
+ }
+ overlay.innerHTML=b
+}
+function rulerTarget(screen,e){
+ const raw=world(...screen);
+ const {point,edge}=rulerPoint(raw,e.altKey?[]:rulerBoxes,6/z.k,s.start,e.shiftKey);
+ rulerCursor=screen;s.onEdge=edge;
+ return point
+}
+function trackRuler(screen,e){
+ s.preview=rulerTarget(screen,e);
+ $('pos').textContent=s.preview.map(n=>(n/100).toFixed(2)).join(', ')+' µm';
+ drawRulers()
 }
 export function focusEdge(time){
  if(!plot)return;
@@ -385,10 +472,12 @@ export function draw(){
    b+=rect(X(x)-4,Y(y)-4,8,8,amber,'#09182b','rx="1"')
   }
  }
- if(s.preview&&!['pan','select'].includes(s.tool)){
+ if(s.preview&&!['pan','select','ruler'].includes(s.tool)){
   const [x,y]=s.preview;b+=dot(X(x),Y(y),4,amber)
  }
- $('scale').textContent=Math.round(z.k/z.base*100)+'%';svg.innerHTML=b
+ if(layout())b+='<g id="rulers" pointer-events="none"></g>';
+ $('scale').textContent=Math.round(z.k/z.base*100)+'%';svg.innerHTML=b;
+ if(layout())drawRulers()
 }
 function route([x,y],[u,v]){
  const [a,b]=s.reverse?[x,v]:[u,y];
@@ -469,8 +558,13 @@ function down(e){
  if(s.busy||e.button===2)return;e.preventDefault();svg.focus();svg.setPointerCapture(e.pointerId);
  const screen=xy(e);
  if(s.view==='wave'){tracking(screen[0],true);return}
- const p=snapped(screen),[x,y]=p;s.preview=p;
  if(s.tool==='pan'||s.view==='symbol'||e.button===1){s.drag={type:'pan',screen,x:z.x,y:z.y};return}
+ if(s.tool==='ruler'){
+  s.drag={type:'ruler',screen,second:!!s.start};
+  s.start??=rulerTarget(screen,e);
+  trackRuler(screen,e);return
+ }
+ const p=snapped(screen),[x,y]=p;s.preview=p;
  if(s.tool==='instance'){ui.place(x,y);return}
  if(s.tool==='copy'){
   const hit=pick(screen,e.altKey);
@@ -529,10 +623,12 @@ function move(e){
  if(!s.cell||s.busy)return;
  const [px,py]=xy(e);
  if(s.view==='wave'){tracking(px,false);return}
+ if(s.tool==='ruler'&&s.drag?.type!=='pan'){trackRuler([px,py],e);return}
  const p=snapped([px,py]),d=s.drag;
  $('pos').textContent=layout()?p.map(v=>(v/100).toFixed(2)).join(', ')+' µm':p.join(', ');
  if(d?.type==='pan'){
-  z.x=d.x-(px-d.screen[0])/z.k;z.y=d.y-(py-d.screen[1])/z.k*(layout()?-1:1)
+  z.x=d.x-(px-d.screen[0])/z.k;z.y=d.y-(py-d.screen[1])/z.k*(layout()?-1:1);
+  if(s.tool==='ruler'){s.preview=rulerTarget([px,py],e);draw();return}
  }else if(d?.type==='move')d.delta=[p[0]-d.start[0],p[1]-d.start[1]];
  else if(d?.type==='resize'){
   d.next=target(d,p);
@@ -548,6 +644,13 @@ function move(e){
 function up(e){
  const d=s.drag;s.drag=null;
  if(!d||d.type==='pan')return;
+ if(d.type==='ruler'){
+  const screen=xy(e),end=rulerTarget(screen,e);
+  const dragged=Math.hypot(screen[0]-d.screen[0],screen[1]-d.screen[1])>=3;
+  if((d.second||dragged)&&!same(s.start,end))ui.addRuler(s.start,end);
+  else trackRuler(screen,e);
+  return
+ }
  const [x,y]=d.start,[u,v]=snapped(xy(e));
  if(d.type==='marquee'){
   const left=Math.min(X(x),X(u)),top=Math.min(Y(y),Y(v)),right=Math.max(X(x),X(u)),bottom=Math.max(Y(y),Y(v));
