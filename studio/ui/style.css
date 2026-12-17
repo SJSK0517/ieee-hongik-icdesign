@@ -160,3 +160,24 @@ h2{margin-top:0}
 #sample:not(:empty){padding-top:9px;margin-top:9px;border-top:1px solid var(--line)}
 #sample .field{margin:3px 0}
 #cells{max-height:29vh}
+#trail{display:flex;align-items:center;gap:7px;max-width:32vw;overflow:auto;white-space:nowrap;scrollbar-width:thin}
+#trail button{padding:2px 3px;color:#a9d2ff;border:none;font:600 14px var(--mono)}
+#cells button small{margin-left:auto;color:#416eaa;background:#e6edf7;font:11px "Malgun Gothic",sans-serif;padding:2px 5px;border-radius:4px}
+.hier-row{display:flex;align-items:center;gap:7px;width:100%;margin:4px 0;padding:8px;text-align:left;background:#f7f9fc;border-color:#e7edf5;font:13px var(--mono);white-space:normal;overflow-wrap:anywhere}
+.hier-row span,.hier-row small{margin-left:auto;color:#2462a9}
+.hier-row span{text-align:right}
+.hier-row.on{background:#e5f1ff;border-color:#92bfff;color:#185cb9}
+.master-list{margin:10px 0}
+.pin-row{display:grid;grid-template-columns:minmax(0,1fr) 72px 23px 23px;gap:4px;margin:8px 0;align-items:center}
+.pin-row b{font:600 13px var(--mono);overflow:hidden;text-overflow:ellipsis}
+.pin-row select,.pin-row button{padding:4px 2px;font-size:12px}
+#shape{width:62%;font-family:inherit}
+#cells{max-height:33vh}
+@media(max-width:1000px){
+ #trail{max-width:22vw;gap:3px}
+ #trail button{font-size:12px}
+ .pin-row{grid-template-columns:minmax(0,1fr) 57px 20px 20px;gap:2px}
+ .hier-row{font-size:12px;padding:6px}
+ #cells button{font-size:12px;padding:7px 5px;gap:4px}
+}
+@media(max-width:825px){.brand{font-size:0;gap:0}#cells button small{display:none}}

@@ -1,4 +1,8 @@
 """Generate tool inputs from a restricted cell document. Never run user scripts."""
+import json
+import zipfile
+import hierarchy
+from hierarchy import pin_role
 import sequential
 import os
 import re
@@ -14,16 +18,7 @@ ENV = dict(os.environ, PDK_ROOT=str(ROOT), PDK="sky130A", PDKPATH=str(PDK),
            MAGIC_RCFILE=str(TECH / "magic/sky130A.magicrc"), LC_ALL="C.UTF-8")
 LAYERS = "nwell psubdiff nsubdiff ndiff pdiff poly locali metal1 metal2 psubdiffcont nsubdiffcont polycont ndiffc pdiffc viali via1".split()
 PIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
-SYMBOLS = {"pulse":"ipin", "clock":"ipin", "clock_b":"ipin", "high":"ipin", "low":"ipin", "probe":"opin",
-           "out":"opin", "io":"iopin", "power":"iopin", "ground":"iopin"}
-
-def pin_role(row, test):
-    # Three-field pins are the original INV/NAND cell format.
-    if len(row)==4:
-        return row[1]
-    return {"IN":"pulse","OUT":"probe","VDD":"power","VSS":"ground",
-            "B":"high" if test.get("b",1) else "low"}.get(row[0].upper(),"io")
-
+PIN_ROLES = {"pulse","clock","clock_b","high","low","probe","out","io","power","ground"}
 
 CORNERS = ("tt","ss","ff","sf","fs")
 
@@ -39,7 +34,7 @@ def coords(values, grid=1):
             "좌표 또는 그리드 오류")
 
 def validate(c):
-    require(set(c)=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
+    require(set(c)-{"instances","symbol"}=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
     for k,limit in (("devices",80),("wires",600),("rects",1200)):
         require(isinstance(c[k],list) and len(c[k]) <= limit, f"{k} 개수 초과")
     for d in c["devices"]:
@@ -63,11 +58,14 @@ def validate(c):
             if k=="labels":
                 require(row[1] in LAYERS, "레이어 오류")
             else:
-                require(pin_role(row,c["test"]) in SYMBOLS,"핀 역할 오류")
+                require(pin_role(row,c["test"]) in PIN_ROLES,"핀 역할 오류")
             coords(row[-2:],10 if k=="pins" else 1)
     for layer,x,y,u,v in c["rects"]:
         coords([x,y,u,v])
         require(layer in LAYERS and x<u and y<v,"도형 오류")
+    hierarchy.validate(c)
+    for inst in c.get("instances",[]):
+        coords([inst["x"],inst["y"]],10)
     t=c["test"]
     require(t.get("bench","dc") in sequential.MODES | {"dc"},"테스트벤치 종류 오류")
     require(t["corner"] in CORNERS,"코너 오류")
@@ -76,7 +74,8 @@ def validate(c):
     number(t["load"],.1,1000)
     number(t["rise"],5,500)
 
-def schematic(c):
+def schematic(c,name="design"):
+    kind=hierarchy.symbol(name,c)["kind"]
     lines=["v {xschem version=3.4.4 file_version=1.2}","G {}","K {}","V {}","S {}","E {}"]
     for x,y,u,v in c["wires"]:
         lines.append(f"N {x} {y} {u} {v} {{}}")
@@ -87,10 +86,14 @@ def schematic(c):
                      f"{{name=M{i} L={d['l']} W={w} nf=1 ad={w*.29:.7g} as={w*.29:.7g} "
                      f"pd={2*(w+.29):.7g} ps={2*(w+.29):.7g} nrd={.29/w:.7g} nrs={.29/w:.7g} "
                      f"mult=1 model={model} spiceprefix=X}}")
+    for item in c.get("instances",[]):
+        lines.append(f"C {{hc_{item['cell']}.sym}} {item['x']} {item['y']} 0 {int(item.get('flip',False))} "
+                     f"{{name={item['name']}}}")
     for i,row in enumerate(c["pins"],1):
         pin,x,y=row[0],*row[-2:]
         role=pin_role(row,c["test"])
-        lines.append(f"C {{devices/{SYMBOLS[role]}.sym}} {x} {y} 0 {int(role in ('power','ground'))} {{name=p{i} lab={pin}}}")
+        device={"in":"ipin","out":"opin","inout":"iopin"}[hierarchy.direction(kind,role)]
+        lines.append(f"C {{devices/{device}.sym}} {x} {y} 0 {int(role in ('power','ground'))} {{name=p{i} lab={pin}}}")
     return "\n".join(lines)+"\n"
 
 def layout(c):
@@ -129,15 +132,29 @@ def invoke(work,cmd,log,stdin=None):
     require(p.returncode==0,f"{cmd[0]} 종료 코드 {p.returncode}\n{p.stdout[-800:]}")
     return p.stdout
 
-def netlist(work,c):
-    (work/"design.sch").write_text(schematic(c))
+def netlist(work,c,name="design",children=None):
+    children=children or {}
+    sources=[]
+    for key,doc in [(name,c),*children.items()]:
+        base="design" if doc is c else "hc_"+key
+        for suffix,text in ((".sch",schematic(doc,key)),(".sym",hierarchy.xschem_symbol(key,doc))):
+            source=work/(base+suffix)
+            source.write_text(text)
+            sources.append(source)
+    with zipfile.ZipFile(work/"xschem.zip","w",zipfile.ZIP_DEFLATED) as bundle:
+        for source in sources:
+            bundle.write(source,source.name)
     out=invoke(work,["xschem","--rcfile",str(TECH/"xschem/xschemrc"),"-x","-q","-n","-s",
                      "-o",str(work),"design.sch"],"xschem.log")
     net=(work/"design.spice").read_text()
     require("IS MISSING" not in net and "not found" not in out.lower()
             and "UNCONNECTED" not in net.upper() and not re.search(r"^Error:",out,re.M|re.I),
             "미연결 단자 또는 누락된 심벌이 있습니다. Xschem 로그를 확인하세요.")
-    require(c["devices"] and len(re.findall("^XM",net,re.M))==len(c["devices"]),"소자 넷리스트 생성 실패")
+    docs=[c,*children.values()]
+    mos=sum(len(doc["devices"]) for doc in docs)
+    require(mos and len(re.findall(r"^XM\d+\s",net,re.M))==mos,"소자 넷리스트 생성 실패")
+    for child in children:
+        require(re.search(rf"^\.subckt hc_{child}\s",net,re.M|re.I),f"{child} 하위 회로가 없습니다.")
     top=net.replace("**.subckt",".subckt").replace("**.ends",".ends")
     require(".subckt design " in top,"셀 핀을 확인하세요.")
     (work/"schematic.spice").write_text(top)
@@ -176,7 +193,8 @@ def simulate(work,c,net):
             "회로도와 넷리스트의 핀 목록이 다릅니다. 단락 또는 핀 연결을 확인하세요.")
     bench_type=t.get("bench","dc")
     timed=bench_type in sequential.MODES
-    for role,count in (("clock",int(timed)),("clock_b",int(bench_type=="tg"))):
+    complement=bench_type=="tg" or (bench_type=="d_latch" and "clock_b" in roles.values())
+    for role,count in (("clock",int(timed)),("clock_b",int(complement))):
         require(list(roles.values()).count(role)==count,
                 "클럭 역할과 테스트벤치를 확인하세요. TG는 EN·ENB, 래치와 DFF는 CLK 하나가 필요합니다.")
     for role in ("pulse","probe"):
@@ -205,7 +223,7 @@ XU {' '.join(nodes)} design
 {bias}
 """
     if timed:
-        bench+=sequential.stimulus(t)
+        bench+=sequential.stimulus(t,complement)
     else:
         bench+=f"""VIN IN 0 {pulse}
 CL OUT 0 {t['load']}f
@@ -243,8 +261,26 @@ quit
         return {"signals":signals, "tran":tran, "check":sequential.analyze(tran,t)}
     return {"signals":signals,"tran":tran,"dc":series("dc",1),"tphl":delay("tphl"),"tplh":delay("tplh")}
 
-def run(work,c,mode):
+def catalog(folder):
+    cells={}
+    for path in sorted(folder.glob("*.json")):
+        if re.fullmatch(hierarchy.CELL_NAME,path.stem):
+            try:
+                cell=json.loads(path.read_text())
+                validate(cell)
+                cells[path.stem]=cell
+            except (OSError,ValueError,KeyError,TypeError,IndexError,AttributeError):
+                # A broken, unrelated file should not block opening a good cell.
+                continue
+    return cells
+
+def run(work,c,mode,name="design",library=None):
     validate(c)
+    if library is None and c.get("instances"):
+        library=catalog(BASE/"cells")
+    children=hierarchy.resolve(name,c,library or {})
+    for child in children.values():
+        validate(child)
     require(mode in ("sim","drc","lvs","all"),"실행 모드 오류")
     results={}
     def attempt(stage,fn):
@@ -253,7 +289,7 @@ def run(work,c,mode):
         except (ValueError,OSError,subprocess.SubprocessError) as e:
             results[stage]={"error":str(e)}
     if mode!="drc":
-        net=attempt("net",lambda:netlist(work,c))
+        net=attempt("net",lambda:netlist(work,c,name,children))
     if mode in ("drc","lvs","all"):
         drc=attempt("drc",lambda:extract(work,c))
         if drc is not None:

@@ -48,6 +48,8 @@ export function rename(c,key,i,name) {
   const error=checkName(c,key,i,name);
   if(error)throw Error(error);
   const old=c[key][i][0];
+  const port=match(c.symbol?.pins||[],old);
+  if(port)port[0]=name;
   for(const view of ['pins','labels']){
     const row=match(c[view],old);
     if(!row)continue;
@@ -56,7 +58,7 @@ export function rename(c,key,i,name) {
   }
 }
 export function shift(item,key,dx,dy) {
-  if(key==='devices')return {...item,x:item.x+dx,y:item.y+dy};
+  if(key==='devices'||key==='instances')return {...item,x:item.x+dx,y:item.y+dy};
   const a=[...item],n=['wires','rects'].includes(key)?4:2;
   for(let j=a.length-n;j<a.length;j+=2){a[j]+=dx;a[j+1]+=dy}
   return a;
@@ -97,7 +99,7 @@ export function clipboard(c,selection,view) {
     return {key,item:copy};
   });
   const {key,item}=parts[0];
-  const anchor=key==='devices'?[item.x,item.y]:key==='wires'?item.slice(0,2):
+  const anchor=key==='devices'||key==='instances'?[item.x,item.y]:key==='wires'?item.slice(0,2):
     key==='rects'?item.slice(1,3):item.slice(-2);
   return {view,anchor,parts};
 }
@@ -105,6 +107,10 @@ export function paste(c,clip,dx,dy) {
   const selection=[];
   for(const {key,item} of clip.parts){
     const copy=shift(item,key,dx,dy);
+    if(key==='instances'){
+      c.instances??=[];
+      copy.name=instanceName(c,copy.name)
+    }
     if(key==='pins'||key==='labels')copy[0]=newName(c[key],copy[0]);
     if(key==='pins' && ['pulse','probe','clock','clock_b'].includes(copy[1]) && c.pins.some(p=>roleOf(p,c)===copy[1]))
       copy[1]=copy[1]==='probe'?'out':'high';
@@ -113,9 +119,32 @@ export function paste(c,clip,dx,dy) {
   return selection;
 }
 export function removeItems(c,selection){
-  for(const {key,i} of [...selection].sort((a,b)=>b.i-a.i))c[key].splice(i,1);
+  for(const {key,i} of [...selection].sort((a,b)=>b.i-a.i)){
+    if(key==='pins'&&c.symbol?.pins)c.symbol.pins=c.symbol.pins.filter(p=>p[0]!==c.pins[i][0]);
+    c[key].splice(i,1)
+  }
 }
-export function terminals(key,item){
+export function instanceName(c,base='X1',index=-1){
+  const used=name=>(c.instances||[]).some((a,i)=>i!==index&&sameName(a.name,name));
+  if(!used(base))return base;
+  const root=base.replace(/\d+$/,'');
+  for(let i=1;;i++){
+    const suffix=String(i);
+    const name=root.slice(0,32-suffix.length)+suffix;
+    if(!used(name)&&!/^XM\d+$/i.test(name))return name
+  }
+}
+export function canPlace(symbols,root,child,seen=new Set()){
+  if(child===root||!Object.hasOwn(symbols,child)||!symbols[child].ports.length)return false;
+  if(seen.has(child))return true;
+  seen.add(child);
+  return symbols[child].children.every(key=>canPlace(symbols,root,key,seen))
+}
+export function instancePins(item,symbols){
+  return (symbols[item.cell]?.ports||[]).map(p=>({...p,x:item.x+(item.flip?-p.x:p.x),y:item.y+p.y}))
+}
+export function terminals(key,item,symbols={}){
+  if(key==='instances')return instancePins(item,symbols).map(p=>[p.x,p.y]);
   if(key==='pins')return [item.slice(-2)];
   if(key==='devices'){
     const {x,y}=item;
@@ -123,10 +152,11 @@ export function terminals(key,item){
   }
   return [];
 }
-export function splitWires(c){
+export function splitWires(c,symbols={}){
   // Split T junctions at endpoints. Interior to interior crossings stay separate.
   const points=c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]]).concat(
-    c.pins.map(p=>p.slice(-2)), c.devices.flatMap(d=>terminals('devices',d)));
+    c.pins.map(p=>p.slice(-2)), c.devices.flatMap(d=>terminals('devices',d)),
+    (c.instances||[]).flatMap(d=>terminals('instances',d,symbols)));
   const parts=new Map();
   for(const [x,y,u,v] of c.wires){
     const p=points.filter(([a,b])=>a>=Math.min(x,u)&&a<=Math.max(x,u)&&b>=Math.min(y,v)&&b<=Math.max(y,v))
@@ -140,12 +170,12 @@ export function splitWires(c){
   }
   c.wires=[...parts.values()];
 }
-export function moveItems(c,selection,dx,dy,stretch){
+export function moveItems(c,selection,dx,dy,stretch,symbols={}){
   const moved=new Set(),fixed=new Set(),selectedWires=new Set();
-  for(const key of ['pins','devices']){
-    c[key].forEach((item,i)=>{
+  for(const key of ['pins','devices','instances']){
+    (c[key]||[]).forEach((item,i)=>{
       const points=selection.some(sel=>sel.key===key&&sel.i===i)?moved:fixed;
-      for(const p of terminals(key,item))points.add(p.join());
+      for(const p of terminals(key,item,symbols))points.add(p.join());
     });
   }
   for(const {key,i} of selection){

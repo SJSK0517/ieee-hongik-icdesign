@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import {nets,mosCount} from './ui/symbols.js';
 import {
-  assignRole, checkName, clipboard, handles, moveItems, offsetRect,
+  canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
   paste, removeItems, rename, resize, roleOf, splitWires
 } from './ui/edit.js';
 
@@ -90,4 +91,50 @@ test('stretch moves the four MOS terminals while ordinary move leaves wires alon
   splitWires(c);
   const ends=c.wires.flatMap(([x,y,u,v])=>[[x,y].join(),[u,v].join()]);
   for(const p of ['170,-200','210,-200','210,-170','210,-230'])assert.ok(ends.includes(p));
+});
+
+const library={
+  inv:{ports:[{name:'IN',x:-70,y:0},{name:'OUT',x:70,y:0}],children:[],mos:2},
+  tg:{ports:[{name:'A',x:-100,y:0},{name:'Y',x:100,y:0}],children:[],mos:2},
+  tg_latch:{ports:[{name:'D',x:-110,y:0},{name:'Q',x:110,y:0}],children:['inv','inv','tg','tg'],mos:0},
+  tg_dff:{ports:[{name:'D',x:-110,y:0}],children:['tg_latch','tg_latch','inv'],mos:0}
+};
+const drawing=name=>JSON.parse(readFileSync(new URL('./cells/'+name+'.json',import.meta.url)));
+
+test('hierarchy counts repeated leaf cells and excludes cyclic placement',()=>{
+  const c=drawing('tg_dff');
+  assert.equal(mosCount(c,library),18);
+  assert.equal(mosCount(drawing('tg_latch'),library),8);
+  assert.ok(canPlace(library,'tg_dff','tg_latch'));
+  assert.ok(!canPlace(library,'inv','tg_dff'));
+  assert.ok(!canPlace(library,'tg_latch','tg_latch'));
+  assert.ok(!canPlace(library,'tg','missing'));
+  const g=nets(c,library);
+  assert.equal(g.name(190,0,'XMASTER.D'),'D');
+  assert.equal(g.name(410,0,'XMASTER.Q'),'XSLAVE.D');
+  assert.equal(g.name(790,0,'XSLAVE.Q'),'Q');
+});
+
+test('mirrored symbol pins, unique names, copying and stretch',()=>{
+  const c=drawing('tg_latch');
+  assert.deepEqual(instancePins(c.instances[3],library).map(p=>p.x),[360,160]);
+  assert.equal(instanceName(c,'XIN'),'XIN1');
+  const clip=clipboard(c,[ref('instances',0)],'sch');
+  const placed=paste(c,clip,0,700);
+  assert.equal(c.instances.at(-1).name,'XIN1');
+  assert.equal(c.instances.at(-1).cell,'tg');
+  removeItems(c,placed);
+  moveItems(c,[ref('instances',0)],-30,50,true,library);
+  splitWires(c,library);
+  assert.equal(nets(c,library).name(-130,50,'XIN.A'),'D');
+  assert.ok(c.wires.every(([x,y,u,v])=>(x===u)!==(y===v)));
+});
+
+test('custom symbol follows renamed and removed pins',()=>{
+  const c=cell();
+  c.symbol={kind:'block',pins:[['IN','left'],['OUT','right']]};
+  rename(c,'labels',0,'DATA');
+  assert.deepEqual(c.symbol.pins[0],['DATA','left']);
+  removeItems(c,[ref('pins',0)]);
+  assert.deepEqual(c.symbol.pins,[['OUT','right']]);
 });

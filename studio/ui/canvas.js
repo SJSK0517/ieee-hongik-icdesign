@@ -1,4 +1,5 @@
-import {shift,handles,resize,roleOf,moveItems,paste,splitWires} from './edit.js';
+import {nets,artwork} from './symbols.js';
+import {shift,handles,resize,roleOf,moveItems,paste,splitWires,instancePins,canPlace} from './edit.js';
 // World coordinates: Xschem units (Y down) and Magic lambda (Y up).
 export const colors={nwell:'#8597fc',ndiff:'#51dd92',pdiff:'#ff786a',poly:'#ffae45',psubdiff:'#ff9ebb',nsubdiff:'#90dbc9',locali:'#6dcaf8',metal1:'#608aff',metal2:'#b980ff',ndiffc:'#b5ffe4',pdiffc:'#ffcfb8',polycont:'#ffe58f',psubdiffcont:'#ffcee2',nsubdiffcont:'#acfff2',viali:'#e0f0ff',via1:'#f1caff'};
 const $=id=>document.getElementById(id);
@@ -9,7 +10,7 @@ const rect=(x,y,w,h,fill,stroke='none',extra='')=>'<rect x="'+x+'" y="'+y+'" wid
 const dot=(x,y,r,c)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>';
 const text=(x,y,t,c=white,size=13,align='start')=>'<text x="'+x+'" y="'+y+'" fill="'+c+'" font-size="'+size+'" text-anchor="'+align+'">'+t+'</text>';
 const same=(a,b)=>a&&b&&a[0]===b[0]&&a[1]===b[1];
-let s,ui,W,H,z,views={},wave={},hits=[],plot;
+let s,ui,W,H,z,views={},wave={},hits=[],plot,lastClick;
 const layout=()=>s.view==='layout';
 const unit=()=>layout()?1:10;
 const X=x=>(x-z.x)*z.k+W/2;
@@ -25,7 +26,7 @@ export function setup(state,actions){
  svg.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1/1.22:1.22,...xy(e))},{passive:false});
  svg.addEventListener('dblclick',()=>{if(s.view==='wave')fit()});
 }
-export function reset(){views={};waveReset();s.drag=s.preview=s.start=null}
+export function reset(){lastClick=null;views={};waveReset();s.drag=s.preview=s.start=null}
 export function waveReset(){wave={};plot=null}
 function boxFit([x,y,u,v]){
  const k=clamp(Math.min((W-136)/Math.max(100,u-x),(H-110)/Math.max(100,v-y)),.03,8);
@@ -33,8 +34,16 @@ function boxFit([x,y,u,v]){
 }
 function fitCell(){
  const c=s.cell;
+ if(s.view==='symbol'){
+  const sym=ui.currentSymbol();
+  return boxFit([-sym.w-55,-sym.h-42,sym.w+55,sym.h+42])
+ }
  const pairs=layout()?[...c.rects.flatMap(([,x,y,u,v])=>[[x,y],[u,v]]),...c.labels.map(a=>a.slice(-2))]:
   [...c.pins.map(a=>a.slice(-2)),...c.devices.flatMap(d=>[[d.x-45,d.y-35],[d.x+70,d.y+35]]),...c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]])];
+ if(!layout())for(const {cell,x,y} of c.instances||[]){
+  const {w,h}=s.symbols[cell];
+  pairs.push([x-w-20,y-h-30],[x+w+20,y+h+20])
+ }
  if(!pairs.length)return boxFit(layout()?[0,0,350,740]:[0,-270,360,10]);
  const x=pairs.map(p=>p[0]),y=pairs.map(p=>p[1]);
  boxFit([Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)])
@@ -85,20 +94,32 @@ function mos({x,y,kind,w,l},i){
  }
  return b
 }
+function instance(item,i,ghost=false){
+ const {x,y,cell}=item,sym=s.symbols[cell];
+ if(!sym)return '';
+ if(!ghost)hit('instances',i,X(x-sym.w),Y(y-sym.h),X(x+sym.w),Y(y+sym.h));
+ return '<g transform="translate('+X(x)+' '+Y(y)+') scale('+z.k+')" opacity="'+(ghost?.65:1)+'">'+
+  artwork(cell,sym,item,ghost||chosen('instances',i),z.k)+'</g>'
+}
+function standalone(){
+ return '<g transform="translate('+X(0)+' '+Y(0)+') scale('+z.k+')">'+artwork(s.name,ui.currentSymbol(),null,false,z.k)+'</g>'
+}
 function circuit(){
  const c=s.cell;let b='';const joins={};
+ const graph=c.instances?.length?nets(c,s.symbols):null;
  c.wires.forEach((w,i)=>{
   const [x,y,u,v]=translated('wires',i,w);
-  b+=line(X(x),Y(y),X(u),Y(v),chosen('wires',i)?amber:teal,chosen('wires',i)?4:clamp(z.k*2.4,.9,2.1));
+  b+=line(X(x),Y(y),X(u),Y(v),chosen('wires',i)?amber:(graph?.color(x,y)||teal),chosen('wires',i)?4:clamp(z.k*2.4,.9,2.1));
   hit('wires',i,X(x),Y(y),X(u),Y(v));
   for(const p of [[x,y],[u,v]])joins[p]=(joins[p]||0)+1
  });
- for(const [k,n] of Object.entries(joins))if(n>2){const [x,y]=k.split(',').map(Number);b+=dot(X(x),Y(y),clamp(4.1*z.k,1.8,4.1),teal)}
+ for(const [k,n] of Object.entries(joins))if(n>2){const [x,y]=k.split(',').map(Number);b+=dot(X(x),Y(y),clamp(4.1*z.k,1.8,4.1),graph?.color(x,y)||teal)}
  c.devices.forEach((d,i)=>b+=mos(translated('devices',i,d),i));
+ (c.instances||[]).forEach((item,i)=>b+=instance(translated('instances',i,item),i));
  c.pins.forEach((pin,i)=>{
   const item=translated('pins',i,pin),name=item[0],[x,y]=item.slice(-2),role=roleOf(item,c);
   const supply=['power','ground'].includes(role),right=['probe','out'].includes(role),a=X(x),t=Y(y);
-  const col=chosen('pins',i)?amber:white;
+  const col=chosen('pins',i)?amber:(graph?.color(x,y)||white);
   if(supply){
    b+=line(a-14,t,a+14,t,col,2.7)+text(a,t+(role==='ground'?23:-12),name,col,15,'middle');
    if(role==='ground')b+=line(a-8,t+5,a+8,t+5,col,2);
@@ -111,6 +132,9 @@ function circuit(){
   if(supply)hit('pins',i,a-w/2,t-(role==='ground'?5:26),a+w/2,t+(role==='ground'?26:5));
   else hit('pins',i,a-(right?6:w),t-8,a+(right?w:6),t+8)
  });
+ if(s.tool==='instance'&&s.master&&s.preview){
+  b+=instance({cell:s.master,x:s.preview[0],y:s.preview[1],flip:s.flip,name:'X…'},-1,true)
+ }
  if(s.tool==='wire'&&s.preview&&s.start)for(const [x,y,u,v] of route(s.start,s.preview))b+=line(X(x),Y(y),X(u),Y(v),amber,2,'stroke-dasharray="6 4"');
  return b
 }
@@ -150,7 +174,7 @@ export function focusEdge(time){
 function lanes(sim){
  const data=sim.tran,check=sim.check,max=data.at(-1)[0],v=s.cell.test.vdd;
  const channels=[[3,'clock','#b9a3ff']];
- if(check.bench==='tg')channels.push([4,'clock_b','#72b6ff']);
+ if(sim.signals.clock_b)channels.push([4,'clock_b','#72b6ff']);
  channels.push([1,'pulse',teal],[2,'probe',amber]);
  wave.span??=max;wave.lo??=0;
  const left=W<600?48:72,w=W-left-19,top=42,h=(H-top-71)/channels.length;
@@ -269,7 +293,7 @@ export function draw(){
  W=svg.clientWidth;H=svg.clientHeight;if(!W||!H)return;
  if(s.view==='wave'){svg.innerHTML=wavePlot();return}
  z=views[s.view];if(!z)fitCell();hits=[];
- let b=grid()+(layout()?physical():circuit());
+ let b=grid()+(layout()?physical():s.view==='symbol'?standalone():circuit());
  if(s.drag?.type==='marquee' && s.preview){
   const [a,t]=s.drag.start,[u,v]=s.preview;
   b+=rect(Math.min(X(a),X(u)),Math.min(Y(t),Y(v)),Math.abs(X(a)-X(u)),Math.abs(Y(t)-Y(v)),teal,teal,'fill-opacity=".1" stroke-dasharray="5 4"')
@@ -300,6 +324,8 @@ function ghost(){
    b+=rect(X(a),Y(q),(p-a)*z.k,(q-t)*z.k,colors[k],white,'fill-opacity=".48"')
   }else if(key==='wires'){
    b+=line(X(row[0]),Y(row[1]),X(row[2]),Y(row[3]),amber,2)
+  }else if(key==='instances'){
+   b+=instance(row,-1,true)
   }else if(key==='devices'){
    b+=rect(X(row.x-20),Y(row.y-30),40*z.k,60*z.k,'none',amber)+text(X(row.x),Y(row.y),row.kind,amber,12,'middle')
   }else{
@@ -333,12 +359,26 @@ function tracking(px,click){
  if(click)wave.mark=wave.cursor;
  draw()
 }
+function snapped(screen){
+ if(s.view==='sch'&&['wire','pin'].includes(s.tool)){
+  let best=null,dist=10;
+  for(const item of s.cell.instances||[]){
+   for(const {x,y} of instancePins(item,s.symbols)){
+    const d=Math.hypot(X(x)-screen[0],Y(y)-screen[1]);
+    if(d<dist){best=[x,y];dist=d}
+   }
+  }
+  if(best)return best
+ }
+ return snap(world(...screen))
+}
 function down(e){
  if(s.busy||e.button===2)return;e.preventDefault();svg.focus();svg.setPointerCapture(e.pointerId);
  const screen=xy(e);
  if(s.view==='wave'){tracking(screen[0],true);return}
- const p=snap(world(...screen)),[x,y]=p;s.preview=p;
- if(s.tool==='pan'||e.button===1){s.drag={type:'pan',screen,x:z.x,y:z.y};return}
+ const p=snapped(screen),[x,y]=p;s.preview=p;
+ if(s.tool==='pan'||s.view==='symbol'||e.button===1){s.drag={type:'pan',screen,x:z.x,y:z.y};return}
+ if(s.tool==='instance'){ui.place(x,y);return}
  if(s.tool==='copy'){
   const hit=pick(screen,e.altKey);
   if(hit){ui.selected(hit);ui.copy(true)}
@@ -348,8 +388,9 @@ function down(e){
   const [u,v]=s.clip.anchor,selection=[];
   if(u===x&&v===y){ui.toast('원본과 다른 위치를 클릭하세요.');return}
   ui.change(c=>{
+   if(s.clip.parts.some(p=>p.key==='instances'&&!canPlace(s.symbols,s.name,p.item.cell)))throw Error('순환 참조 또는 없는 심볼입니다.');
    const placedItems=paste(c,s.clip,x-u,y-v);
-   if(!layout())splitWires(c);
+   if(!layout())splitWires(c,s.symbols);
    selection.push(...placed(placedItems))
   },selection);
   ui.tool('select');return
@@ -378,10 +419,10 @@ function down(e){
  if(s.tool==='wire'){
   if(!s.start){s.start=p;draw();return}
   const segments=route(s.start,p);s.start=null;
-  ui.change(c=>{c.wires.push(...segments);splitWires(c)});return
+  ui.change(c=>{c.wires.push(...segments);splitWires(c,s.symbols)});return
  }
  if(['pmos','nmos'].includes(s.tool)){
-  ui.change(c=>{c.devices.push({kind:s.tool,x,y,w:s.tool==='pmos'?2:1,l:.15});splitWires(c)},{key:'devices',i:s.cell.devices.length});
+  ui.change(c=>{c.devices.push({kind:s.tool,x,y,w:s.tool==='pmos'?2:1,l:.15});splitWires(c,s.symbols)},{key:'devices',i:s.cell.devices.length});
   ui.tool('select');return
  }
  ui.addPin(layout()?'labels':'pins',x,y)
@@ -394,7 +435,7 @@ function move(e){
  if(!s.cell||s.busy)return;
  const [px,py]=xy(e);
  if(s.view==='wave'){tracking(px,false);return}
- const p=snap(world(px,py)),d=s.drag;
+ const p=snapped([px,py]),d=s.drag;
  $('pos').textContent=layout()?p.map(v=>(v/100).toFixed(2)).join(', ')+' µm':p.join(', ');
  if(d?.type==='pan'){
   z.x=d.x-(px-d.screen[0])/z.k;z.y=d.y-(py-d.screen[1])/z.k*(layout()?-1:1)
@@ -419,7 +460,17 @@ function up(e){
   const list=hits.filter(h=>h.x>=left&&h.y>=top&&h.u<=right&&h.v<=bottom&&!chosen(h.key,h.i));
   ui.selected([...d.base,...list.map(({key,i})=>({key,i}))]);return
  }
- if(x===u&&y===v){draw();return}
+ if(x===u&&y===v){
+  // Selection redraws replace SVG children, so native dblclick can lose its target.
+  if(d.type==='move'&&s.tool==='select'&&s.sel?.key==='instances'){
+   const [px,py]=xy(e),i=s.sel.i;
+   const enter=lastClick?.i===i&&e.timeStamp-lastClick.time<500&&Math.hypot(px-lastClick.px,py-lastClick.py)<6;
+   lastClick=enter?null:{i,time:e.timeStamp,px,py};
+   if(enter){ui.descend(i);return}
+  }else lastClick=null;
+  draw();return
+ }
+ lastClick=null;
  if(d.type==='resize'&&s.sel){
   const {key,i}=s.sel,next=target(d,[u,v]);
   if(!next){ui.toast('길이와 폭은 0보다 커야 합니다.');draw();return}
@@ -427,7 +478,7 @@ function up(e){
   ui.change(c=>{
    c[key][i]=next;
    if(key==='wires'){
-    splitWires(c);
+    splitWires(c,s.symbols);
     const j=c.wires.findIndex(w=>same(w,next)&&same(w.slice(2),next.slice(2)));
     if(j!==-1)selection.push({key,i:j});
    }else selection.push({key,i})
@@ -437,8 +488,8 @@ function up(e){
   ui.tool('select')
  }else if(d.type==='move'&&s.selection.length){
   ui.change(c=>{
-   moveItems(c,s.selection,u-x,v-y,s.tool==='stretch'&&!layout());
-   if(!layout())splitWires(c)
+   moveItems(c,s.selection,u-x,v-y,s.tool==='stretch'&&!layout(),s.symbols);
+   if(!layout())splitWires(c,s.symbols)
   },placed(s.selection))
  }else draw()
 }

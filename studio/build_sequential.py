@@ -128,7 +128,7 @@ def schematic(kind,cols):
             wire(a,y,b,y)
     return devices,segments,pins
 
-def layout(kind,cols):
+def layout(kind,cols,inv_width=200):
     # Units are 10 nm. Vertical M1 links meet horizontal M2 tracks at via1.
     # Two copies of each phase flank the data tracks; the clock inverter
     # joins them. This allows TG pairs to alternate transparent phases.
@@ -158,17 +158,23 @@ def layout(kind,cols):
         return y
 
     top=max(level.values())+180
-    vdd=top+285
-    width=len(cols)*320
+    vdd=top+max(200,inv_width)+85
+    # Both phases enter the standalone, eight-transistor latch from the left.
+    margin=200 if kind=="tg_latch" else 0
+    width=margin+len(cols)*320
+    if margin:
+        for x,net in [(50,"CLK"),(140,"CLKB")]:
+            m1(x,via(x,net,"n"),via(x,net,"p"))
     box("nwell",0,top-35,width,vdd+75)
     for y,net in [(50,"VSS"),(vdd,"VDD")]:
         box("metal1",0,y-28,width,y+28)
         pins[net]=("metal1",35,y)
     for i,(src,dst,pg,ng) in enumerate(cols):
-        x=160+320*i
+        x=margin+160+320*i
+        wp=inv_width if src is None else 200
         a,b=x-70,x+70
         for p,gate_net in [(False,ng),(True,pg)]:
-            y0,y1=(top,top+200) if p else (135,235)
+            y0,y1=(top,top+wp) if p else (135,235)
             diff="pdiff" if p else "ndiff"
             tap="nsubdiff" if p else "psubdiff"
             bulk=vdd if p else 50
@@ -186,11 +192,11 @@ def layout(kind,cols):
                 m1(a,mid,bulk)
             else:
                 m1(x,g,via(x,gate_net,"p" if p else "n"))
-        m1(b,185,top+100)
+        m1(b,185,top+wp//2)
         if src is None:
             m1(x,300,top-65)
         else:
-            m1(a,185,top+100)
+            m1(a,185,top+wp//2)
             via(a,src)
         if dst=="CLKB":
             for side in ("n","p"):
@@ -205,7 +211,7 @@ def layout(kind,cols):
         if not xs:continue
         y=level[(net,plane)]
         left,right=min(xs)-28,max(xs)+28
-        if net in ports(kind) and net not in pins:
+        if (net in ports(kind) or (kind=="tg_latch" and net=="CLKB")) and net not in pins:
             if net=="Q":
                 right=width
                 pins[net]=("metal2",width-26,y)

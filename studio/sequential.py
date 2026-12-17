@@ -9,7 +9,7 @@ MODES = {"tg", "d_latch", "dff"}
 DATA_EDGES = (0.8, 3.3, 7.3, 11.3, 12.7, 15.3, 19.3)
 STOP = 21.5
 
-def stimulus(t):
+def stimulus(t,complement=False):
     v=t["vdd"]
     rise=t["rise"]/1000
     points=["0 0"]
@@ -21,7 +21,7 @@ def stimulus(t):
     shape=f"2n {rise:g}n {rise:g}n {2-rise:g}n 4n"
     clocks=f"VCLK clk 0 PULSE(0 {v} {shape})"
     probes="v(in) v(out) v(clk)"
-    if t["bench"]=="tg":
+    if complement or t["bench"]=="tg":
         clocks+=f"\nVENB clkb 0 PULSE({v} 0 {shape})"
         probes+=" v(clkb)"
     return f"""VIN in 0 PWL({' '.join(points)})

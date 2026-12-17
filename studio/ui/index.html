@@ -8,7 +8,7 @@
 <body>
 <header>
  <div class="brand"><img src="chip.svg" alt="">Hongik IC Lab</div>
- <div class="crumb">Analog <span>/</span> <b id="name">inv</b><span id="changed"></span></div>
+ <div class="crumb"><span id="trail">Analog /</span><b id="name">inv</b><span id="changed"></span></div>
  <div id="pdk">SKY130A</div><div class="space"></div>
  <span id="status" role="status">연결 중</span>
  <button id="save" title="Ctrl + S">저장</button>
@@ -27,7 +27,7 @@
  </aside>
  <section id="workspace">
   <nav>
-   <button data-view="sch">회로도</button><button data-view="wave">파형</button>
+   <button data-view="sch">회로도</button><button data-view="symbol">심볼</button><button data-view="wave">파형</button>
    <button data-view="layout">레이아웃</button><button data-view="report">리포트</button>
    <div class="space"></div><button id="undo" title="실행 취소 (Ctrl+Z)">↶</button><button id="redo" title="다시 실행 (Ctrl+Y)">↷</button>
   </nav>
@@ -50,7 +50,8 @@
 <p><b>레이아웃</b>의 그리드 한 칸은 0.01 µm입니다. 오른쪽에서 레이어를 고른 뒤 드래그해 사각형을 그리세요. 포트는 선택 레이어 위를 클릭해 붙입니다. DRC 표시는 오른쪽 항목을 누르면 확대됩니다. 겹친 도형은 Alt+클릭으로 순환합니다.</p>
 <p><b>편집</b>　Shift+클릭 또는 빈 곳에서 드래그해 여러 객체를 선택합니다. C 또는 Ctrl+C, Ctrl+V를 누르고 배치할 곳을 클릭하세요. 복사한 핀에는 새 이름이 붙습니다. S를 눌러 배선을 함께 늘이며 소자·핀을 이동하고, 노란 핸들로 도형과 배선 길이를 조절합니다. 도형을 선택하면 Shrink와 Grow로 각 변을 같은 양만큼 줄이거나 늘릴 수 있습니다.</p>
 <p>마우스 휠 확대 · 가운데 버튼 이동 · F 전체 보기 · Esc 취소 · Delete 삭제 · Ctrl+Z 취소 · Ctrl+S 저장 · Ctrl+Enter 전체 실행</p>
-<p>평면형 SKY130A 1.8 V CMOS 교육용 편집기입니다. 생산용 검증에는 별도 사인오프가 필요합니다.</p></dialog>
+<p><b>심볼</b>에서 회로도 핀으로 만든 심볼을 확인하고 모양·핀 위치를 편집해 저장합니다. 상위 회로도에서 I를 누르고 셀을 골라 배치합니다. W는 배선, 인스턴스 더블클릭 또는 E는 하위 회로 열기, Shift+E는 상위로 돌아가기입니다.</p>
+<p>SKY130A 1.8 V CMOS 교육용 편집기입니다. 계층 회로도와 독립적인 평면 레이아웃을 LVS로 검증합니다. 생산용 검증에는 별도 사인오프가 필요합니다.</p></dialog>
 <div id="toast" hidden role="alert"></div>
 <script type="module" src="/app.js"></script>
 </body></html>

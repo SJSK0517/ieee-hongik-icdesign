@@ -4,7 +4,7 @@
 
 | 작업 | 도구 | 결과 |
 | --- | --- | --- |
-| 회로도 편집과 넷리스트 생성 | 웹 편집기, Xschem | SCH, SPICE |
+| 계층 회로도 편집과 심볼 생성 | 웹 편집기, Xschem | SCH, SYM, 계층 SPICE |
 | DC 스윕과 과도 해석 | ngspice | 입출력·클록 파형, 전파 지연, DFF 동작 검증 |
 | 레이아웃 편집과 DRC | 웹 편집기, Magic | 오류 위치, MAG, GDSII |
 | 회로도와 레이아웃 비교 | Netgen LVS | 핀, 연결, 소자 속성 비교 |
@@ -28,11 +28,19 @@ python3 -B studio/server.py
 - `inv`와 `nand2`에서 DC 스윕과 전파 지연을 확인합니다.
 - [Transmission gate](http://127.0.0.1:8766/#tg/wave), [D 래치](http://127.0.0.1:8766/#d_latch/wave), [상승 에지 DFF](http://127.0.0.1:8766/#dff/wave)를 같은 데이터 패턴으로 구동해 전달과 저장 동작을 비교합니다. [실습 가이드](studio/README.md)에 회로 구성, 파형 읽는 법, DRC·LVS 오류 재현 방법이 있습니다.
 
+### 심볼로 만든 DFF
+
+[계층형 DFF](http://127.0.0.1:8766/#tg_dff)에서 **XMASTER**를 더블클릭하면 [8T 래치](http://127.0.0.1:8766/#tg_latch)가 열립니다. 래치에서 **XIN**을 더블클릭하면 TG의 PMOS와 NMOS를 볼 수 있습니다. Shift+E로 한 단계 올라갑니다.
+
+- `tg_latch`는 `tg` 두 개와 `inv` 두 개, `tg_dff`는 `tg_latch` 두 개와 클록 반전용 `inv` 한 개를 참조합니다.
+- **심볼** 탭에서 모양과 핀 배치를 저장합니다. 상위 회로도에서 I를 눌러 셀을 놓고 W로 연결합니다.
+- **전체 실행** 후 `xschem.zip`을 받으면 최상위 회로와 모든 하위 회로의 Xschem 파일이 들어 있습니다. [실습 절차와 검증 결과](studio/README.md#심볼로-만드는-계층형-dff)도 확인할 수 있습니다.
+
 ## 개발
 
 - [studio/ui](studio/ui)에는 브라우저 편집기와 파형 뷰어가 있습니다.
 - [studio/server.py](studio/server.py)는 셀과 실행 결과를 관리하고 [studio/engine.py](studio/engine.py)는 설계 도구를 호출합니다.
 - [studio/cells](studio/cells)의 JSON 파일이 편집 원본입니다. `studio/results/`는 실행 시 만들어지며 Git에서 제외됩니다.
-- 저장소 루트에서 `python3 -B -m unittest discover -s studio -v`를 실행하면 실제 설계 도구로 다섯 예제와 오류 검출을 테스트합니다.
+- 저장소 루트에서 `python3 -B -m unittest discover -s studio -v`를 실행하면 실제 설계 도구로 일곱 예제와 오류 검출을 테스트합니다.
 
-현재 범위는 단일 계층 1.8 V CMOS 실습입니다. 웹 화면의 시뮬레이션은 회로도 기준입니다. 클록을 쓰는 세 예제의 회귀 테스트는 Magic의 LVS용 추출 넷리스트로도 동작을 검사합니다.
+1.8 V CMOS 계층 회로도와 평면 레이아웃을 지원합니다. 웹 화면의 시뮬레이션은 회로도 기준입니다. 클록을 쓰는 다섯 예제의 회귀 테스트는 Magic의 LVS용 추출 넷리스트로도 동작을 검사합니다.
