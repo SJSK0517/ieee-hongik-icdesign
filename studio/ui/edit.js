@@ -58,7 +58,7 @@ export function rename(c,key,i,name) {
   }
 }
 export function shift(item,key,dx,dy) {
-  if(key==='devices'||key==='instances')return {...item,x:item.x+dx,y:item.y+dy};
+  if(key==='devices'||key==='instances'||key==='placements')return {...item,x:item.x+dx,y:item.y+dy};
   const a=[...item],n=['wires','rects'].includes(key)?4:2;
   for(let j=a.length-n;j<a.length;j+=2){a[j]+=dx;a[j+1]+=dy}
   return a;
@@ -99,7 +99,7 @@ export function clipboard(c,selection,view) {
     return {key,item:copy};
   });
   const {key,item}=parts[0];
-  const anchor=key==='devices'||key==='instances'?[item.x,item.y]:key==='wires'?item.slice(0,2):
+  const anchor=key==='devices'||key==='instances'||key==='placements'?[item.x,item.y]:key==='wires'?item.slice(0,2):
     key==='rects'?item.slice(1,3):item.slice(-2);
   return {view,anchor,parts};
 }
@@ -107,9 +107,9 @@ export function paste(c,clip,dx,dy) {
   const selection=[];
   for(const {key,item} of clip.parts){
     const copy=shift(item,key,dx,dy);
-    if(key==='instances'){
-      c.instances??=[];
-      copy.name=instanceName(c,copy.name)
+    if(key==='instances'||key==='placements'){
+      c[key]??=[];
+      copy.name=instanceName(c,copy.name,-1,key)
     }
     if(key==='pins'||key==='labels')copy[0]=newName(c[key],copy[0]);
     if(key==='pins' && ['pulse','probe','clock','clock_b'].includes(copy[1]) && c.pins.some(p=>roleOf(p,c)===copy[1]))
@@ -124,8 +124,8 @@ export function removeItems(c,selection){
     c[key].splice(i,1)
   }
 }
-export function instanceName(c,base='X1',index=-1){
-  const used=name=>(c.instances||[]).some((a,i)=>i!==index&&sameName(a.name,name));
+export function instanceName(c,base='X1',index=-1,key='instances'){
+  const used=name=>(c[key]||[]).some((a,i)=>i!==index&&sameName(a.name,name));
   if(!used(base))return base;
   const root=base.replace(/\d+$/,'');
   for(let i=1;;i++){

@@ -181,3 +181,13 @@ h2{margin-top:0}
  #cells button{font-size:12px;padding:7px 5px;gap:4px}
 }
 @media(max-width:825px){.brand{font-size:0;gap:0}#cells button small{display:none}}
+#cells button .mask-tag{background:#d6f3ee;color:#0a7562}
+#tools #levels{border-color:#445871;cursor:pointer;padding-inline:6px}
+#cells{max-height:36vh}
+#cells button{padding:6px 7px;font-size:13px;gap:6px}
+@media(max-width:1140px){
+ #cells button{padding-inline:4px;font-size:12px;gap:3px}
+ #cells button small{padding-inline:2px;font-size:10px}
+ #tools #levels{font-size:11px;padding-inline:2px}
+}
+@media(max-width:960px){#cells button small{display:none}}

@@ -1,3 +1,4 @@
+import {atCorner,bounds,shapesOf,portsOf,canUse} from './physical.js';
 import {nets,artwork} from './symbols.js';
 import {shift,handles,resize,roleOf,moveItems,paste,splitWires,instancePins,canPlace} from './edit.js';
 // World coordinates: Xschem units (Y down) and Magic lambda (Y up).
@@ -40,6 +41,10 @@ function fitCell(){
  }
  const pairs=layout()?[...c.rects.flatMap(([,x,y,u,v])=>[[x,y],[u,v]]),...c.labels.map(a=>a.slice(-2))]:
   [...c.pins.map(a=>a.slice(-2)),...c.devices.flatMap(d=>[[d.x-45,d.y-35],[d.x+70,d.y+35]]),...c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]])];
+ if(layout())for(const item of c.placements||[]){
+  const [x,y,u,v]=bounds(item,s.layouts);
+  pairs.push([x,y],[u,v])
+ }
  if(!layout())for(const {cell,x,y} of c.instances||[]){
   const {w,h}=s.symbols[cell];
   pairs.push([x-w-20,y-h-30],[x+w+20,y+h+20])
@@ -65,7 +70,7 @@ function grid(){
  return '<defs><pattern id="grid" x="'+X(0)+'" y="'+Y(0)+'" width="'+pitch+'" height="'+pitch+'" patternUnits="userSpaceOnUse">'+dot(1,1,1,'#304056')+'</pattern></defs>'+rect(0,0,W,H,'url(#grid)')
 }
 const chosen=(key,i)=>s.selection.some(item=>item.key===key&&item.i===i);
-function hit(key,i,x,y,u,v){hits.push({x:Math.min(x,u),y:Math.min(y,v),u:Math.max(x,u),v:Math.max(y,v),key,i})}
+function hit(key,i,x,y,u,v,badge=false){hits.push({badge,x:Math.min(x,u),y:Math.min(y,v),u:Math.max(x,u),v:Math.max(y,v),key,i})}
 function pick([x,y],cycle){
  const a=hits.filter(d=>x>=d.x-4&&x<=d.u+4&&y>=d.y-4&&y<=d.v+4).reverse();
  if(!a.length)return null;
@@ -138,21 +143,96 @@ function circuit(){
  if(s.tool==='wire'&&s.preview&&s.start)for(const [x,y,u,v] of route(s.start,s.preview))b+=line(X(x),Y(y),X(u),Y(v),amber,2,'stroke-dasharray="6 4"');
  return b
 }
+const order=Object.keys(colors);
+function painted([layer,x,y,u,v],selected=false,child=false){
+ const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k,col=colors[layer],cut=order.indexOf(layer)>=9;
+ if(a>W||t>H||a+w<0||t+h<0)return '';
+ const opacity=cut?.9:layer==='nwell'?.12:child?.38:.5;
+ let b=rect(a,t,w,h,col,selected?'#fff':col,'fill-opacity="'+opacity+'" stroke-width="'+(selected?2.5:clamp(z.k*4,.7,1.25))+'"'+(layer==='nwell'?' stroke-dasharray="6 3"':''));
+ if(cut&&w>=2&&h>=2)b+=line(a,t,a+w,t+h,'#132338',1)+line(a+w,t,a,t+h,'#132338',1);
+ return b
+}
+function mask(item,i,ghost=false,rowTop=null){
+ if(!s.layouts[item.cell])return '';
+ const selected=ghost||chosen('placements',i),[x,y,u,v]=bounds(item,s.layouts);
+ const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k;
+ if(!ghost)hit('placements',i,a,t,a+w,t+h);
+ const color=selected?amber:'#7edeca';
+ let b='<g opacity="'+(ghost?.6:1)+'"><title>'+item.name+' · '+item.cell+'</title>';
+ b+=rect(a,t,w,h,'#1a3442',color,'fill-opacity="'+(s.levels?.16:.58)+'" stroke-opacity=".8" stroke-dasharray="4 3"');
+ const {rects,frames}=shapesOf(item,s.layouts,s.levels);
+ for(const r of rects.sort((p,q)=>order.indexOf(p[0])-order.indexOf(q[0])))b+=painted(r,false,true);
+ for(const frame of frames){
+  const [l,bottom,right,top]=frame.box;
+  const width=(right-l)*z.k;
+  b+=rect(X(l),Y(top),width,(top-bottom)*z.k,'none','#8ca9cf','stroke-opacity=".65" stroke-dasharray="3 4"');
+  if(!frame.nested&&width>22){
+   const label=width>87?frame.name+' · '+frame.cell:frame.cell.toUpperCase();
+   if(label.length*6<width+4)b+=text(X((l+right)/2),t+h+21,label,'#a6bddd',11,'middle')
+  }
+ }
+ const full=item.name+'  /  '+item.cell;
+ const label=w>full.length*7+14?full:item.name;
+ const mid=a+w/2,tw=label.length*7.2+12;
+ if(w>18){
+  const y=rowTop??t,top=y-31;
+  if(!ghost)hit('placements',i,mid-tw/2,top,mid+tw/2,top+21,true);
+  b+=line(a,y-6,a,y-12,color,1)+line(a+w,y-6,a+w,y-12,color,1);
+  b+=line(a,y-9,a+w,y-9,color,1,'stroke-opacity=".55"');
+  if(t-y>6)b+=line(mid,y-9,mid,t,color,1,'stroke-dasharray="3 4" stroke-opacity=".7"');
+  b+=rect(mid-tw/2,top,tw,21,selected?'#48391c':'#133636',color,'rx="4" stroke-opacity=".55"');
+  b+=text(mid,top+14,label,color,12,'middle')
+ }
+ if(selected)b+=rect(a-2,t-2,w+4,h+4,'none',amber,'stroke-width="2"');
+ if(!s.levels&&h>60&&w>100)b+=text(mid,t+h/2+5,item.cell,'#bfd6ee',14,'middle');
+ return b+'</g>'
+}
+function maskPorts(item){
+ let b='';
+ const [l,,r]=bounds(item,s.layouts);
+ for(const [name,layer,x,y] of portsOf(item,s.layouts)){
+  const px=X(x),py=Y(y),color=colors[layer];
+  b+=rect(px-3.5,py-3.5,7,7,color,white);
+  if(z.k>=.24||s.levels===0){
+   const w=name.length*7.3+6;
+   const left=px+((r-l)*z.k>100&&x>(l+r)/2?-w-5:5);
+   b+=rect(left,py-9,w,18,'#0d1b2e',color,'rx="2"')+text(left+3,py+4,name,white,11)
+  }
+ }
+ return b
+}
 function physical(){
  const c=s.cell;let b='';
- const order=Object.keys(colors);
- c.rects.map((r,i)=>[r,i]).sort((a,b)=>order.indexOf(a[0][0])-order.indexOf(b[0][0])).forEach(([r,i])=>{
-  const [layer,x,y,u,v]=translated('rects',i,r);
-  const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k,col=colors[layer],contact=order.indexOf(layer)>=9;
-  hit('rects',i,a,t,a+w,t+h);
-  b+=rect(a,t,w,h,col,chosen('rects',i)?'#fff':col,'fill-opacity="'+(contact?.85:layer==='nwell'?.12:.45)+'" stroke-width="'+(chosen('rects',i)?3:1.2)+'"'+(layer==='nwell'?' stroke-dasharray="6 3"':''));
-  if(contact)b+=line(a,t,a+w,t+h,'#1c354c',1.2)+line(a+w,t,a,t+h,'#1c354c',1.2)
+ const items=(c.placements||[]).map((p,i)=>translated('placements',i,p));
+ // Align titles across each row so routing above short cells stays visible.
+ const rows=new Map();
+ for(const p of items){
+  const [,bottom,,top]=bounds(p,s.layouts);
+  rows.set(bottom,Math.max(top,rows.get(bottom)??top))
+ }
+ items.forEach((p,i)=>{
+  const [,bottom,,top]=bounds(p,s.layouts),max=rows.get(bottom);
+  b+=mask(p,i,false,(max-top)*z.k<180?Y(max):null)
  });
+ c.rects.map((r,i)=>[r,i]).sort((a,b)=>order.indexOf(a[0][0])-order.indexOf(b[0][0])).forEach(([r,i])=>{
+  const box=translated('rects',i,r),[,x,y,u,v]=box;
+  hit('rects',i,X(x),Y(v),X(u),Y(y));
+  b+=painted(box,chosen('rects',i))
+ });
+ items.forEach((p,i)=>{
+  if(chosen('placements',i)||s.levels===0||z.k>.56)b+=maskPorts(p)
+ });
+ if(s.tool==='instance'&&s.master&&s.preview){
+  const draft=atCorner(s.master,s.layouts,...s.preview,s.orient);
+  b+=mask({...draft,name:s.source||'X…'},-1,true)
+ }
  c.labels.forEach((p,i)=>{
   const [name,,x,y]=translated('labels',i,p),a=X(x),t=Y(y),col=chosen('labels',i)?amber:white;
-  const w=Math.max(36,name.length*7.6+10);
-  hit('labels',i,a-w/2,t-10,a+w/2,t+10);
-  b+=rect(a-w/2,t-10,w,20,'#101c30',col,'rx="3"')+text(a,t+4,name,col,12,'middle')
+  const w=Math.max(32,name.length*7.6+10);
+  const offset=items.length?(a>W/2?1:-1)*(w/2+12):0;
+  if(offset)b+=dot(a,t,2.5,col)+line(a,t,a+offset,t,col,1);
+  hit('labels',i,a+offset-w/2,t-10,a+offset+w/2,t+10);
+  b+=rect(a+offset-w/2,t-10,w,20,'#101c30',col,'rx="3"')+text(a+offset,t+4,name,col,12,'middle')
  });
  const drag=s.drag;
  if(drag?.type==='rect'&&s.preview){
@@ -324,6 +404,8 @@ function ghost(){
    b+=rect(X(a),Y(q),(p-a)*z.k,(q-t)*z.k,colors[k],white,'fill-opacity=".48"')
   }else if(key==='wires'){
    b+=line(X(row[0]),Y(row[1]),X(row[2]),Y(row[3]),amber,2)
+  }else if(key==='placements'){
+   b+=mask(row,-1,true)
   }else if(key==='instances'){
    b+=instance(row,-1,true)
   }else if(key==='devices'){
@@ -360,6 +442,17 @@ function tracking(px,click){
  draw()
 }
 function snapped(screen){
+ if(layout()&&['label','rect'].includes(s.tool)){
+  let best=null,dist=7;
+  for(const item of s.cell.placements||[]){
+   for(const [,layer,x,y] of portsOf(item,s.layouts)){
+    if(layer!==s.layer)continue;
+    const d=Math.hypot(X(x)-screen[0],Y(y)-screen[1]);
+    if(d<dist){best=[x,y];dist=d}
+   }
+  }
+  if(best)return best
+ }
  if(s.view==='sch'&&['wire','pin'].includes(s.tool)){
   let best=null,dist=10;
   for(const item of s.cell.instances||[]){
@@ -389,6 +482,7 @@ function down(e){
   if(u===x&&v===y){ui.toast('원본과 다른 위치를 클릭하세요.');return}
   ui.change(c=>{
    if(s.clip.parts.some(p=>p.key==='instances'&&!canPlace(s.symbols,s.name,p.item.cell)))throw Error('순환 참조 또는 없는 심볼입니다.');
+   if(s.clip.parts.some(p=>p.key==='placements'&&!canUse(s.layouts,s.name,p.item.cell)))throw Error('순환 참조 또는 없는 레이아웃입니다.');
    const placedItems=paste(c,s.clip,x-u,y-v);
    if(!layout())splitWires(c,s.symbols);
    selection.push(...placed(placedItems))
@@ -454,16 +548,19 @@ function move(e){
 function up(e){
  const d=s.drag;s.drag=null;
  if(!d||d.type==='pan')return;
- const [x,y]=d.start,[u,v]=snap(world(...xy(e)));
+ const [x,y]=d.start,[u,v]=snapped(xy(e));
  if(d.type==='marquee'){
   const left=Math.min(X(x),X(u)),top=Math.min(Y(y),Y(v)),right=Math.max(X(x),X(u)),bottom=Math.max(Y(y),Y(v));
-  const list=hits.filter(h=>h.x>=left&&h.y>=top&&h.u<=right&&h.v<=bottom&&!chosen(h.key,h.i));
+  const list=hits.filter(h=>!h.badge&&h.x>=left&&h.y>=top&&h.u<=right&&h.v<=bottom&&!chosen(h.key,h.i));
   ui.selected([...d.base,...list.map(({key,i})=>({key,i}))]);return
  }
  if(x===u&&y===v){
   // Selection redraws replace SVG children, so native dblclick can lose its target.
-  if(d.type==='move'&&s.tool==='select'&&s.sel?.key==='instances'){
-   const [px,py]=xy(e),i=s.sel.i;
+  const [px,py]=xy(e);
+  const child=layout()?hits.find(h=>h.key==='placements'&&px>=h.x&&px<=h.u&&py>=h.y&&py<=h.v):
+   s.sel?.key==='instances'?s.sel:null;
+  if(d.type==='move'&&s.tool==='select'&&child){
+   const i=child.i;
    const enter=lastClick?.i===i&&e.timeStamp-lastClick.time<500&&Math.hypot(px-lastClick.px,py-lastClick.py)<6;
    lastClick=enter?null:{i,time:e.timeStamp,px,py};
    if(enter){ui.descend(i);return}

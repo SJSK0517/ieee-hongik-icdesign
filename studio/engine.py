@@ -34,7 +34,7 @@ def coords(values, grid=1):
             "좌표 또는 그리드 오류")
 
 def validate(c):
-    require(set(c)-{"instances","symbol"}=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
+    require(set(c)-{"instances","symbol","placements"}=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
     for k,limit in (("devices",80),("wires",600),("rects",1200)):
         require(isinstance(c[k],list) and len(c[k]) <= limit, f"{k} 개수 초과")
     for d in c["devices"]:
@@ -66,6 +66,8 @@ def validate(c):
     hierarchy.validate(c)
     for inst in c.get("instances",[]):
         coords([inst["x"],inst["y"]],10)
+    for inst in c.get("placements",[]):
+        coords([inst["x"],inst["y"]])
     t=c["test"]
     require(t.get("bench","dc") in sequential.MODES | {"dc"},"테스트벤치 종류 오류")
     require(t["corner"] in CORNERS,"코너 오류")
@@ -96,16 +98,36 @@ def schematic(c,name="design"):
         lines.append(f"C {{devices/{device}.sym}} {x} {y} 0 {int(role in ('power','ground'))} {{name=p{i} lab={pin}}}")
     return "\n".join(lines)+"\n"
 
-def layout(c):
+def paint_cell(c,base):
     # Magic's SKY130A lambda is 0.01 um. Paint conductor planes before cuts.
-    lines=["drc off","load design","snap lambda"]
+    lines=[f"load {base}","snap lambda"]
+    for inst in c.get("placements",[]):
+        op=hierarchy.ORIENT[inst.get("orient","R0")]
+        transform=f" {op} 0 0" if op else ""
+        lines.append(f"getcell hc_{inst['cell']} child 0 0 parent {inst['x']} {inst['y']}{transform}")
+        lines.append(f"identify {inst['name']}")
     for layer,x,y,u,v in sorted(c["rects"],key=lambda z: LAYERS.index(z[0])):
         lines.extend([f"box values {x} {y} {u} {v}",f"paint {layer}"])
     for i,(pin,layer,x,y) in enumerate(c["labels"],1):
         lines.extend([f"box values {x} {y} {x} {y}", f"label {pin} center {layer}",f"port make {i}"])
+    lines.extend(["select top cell","expand",f"save {base}"])
+    return lines
+
+
+def layout(c,children=None):
+    children=children or {}
+    lines=["drc off"]
+    done=set()
+    def emit(doc,base):
+        if base in done:
+            return
+        for item in doc.get("placements",[]):
+            emit(children[item["cell"]],"hc_"+item["cell"])
+        lines.extend(paint_cell(doc,base))
+        done.add(base)
+    emit(c,"design")
     lines.append("""select top cell
 expand
-save design
 drc style drc(full)
 drc on
 drc check
@@ -116,6 +138,7 @@ foreach {reason boxes} [drc listall why] {
 }
 extract all
 ext2spice lvs
+ext2spice hierarchy on
 ext2spice -o extracted.spice
 gds write design.gds
 puts "LAYOUT_DONE"
@@ -160,15 +183,25 @@ def netlist(work,c,name="design",children=None):
     (work/"schematic.spice").write_text(top)
     return top
 
-def extract(work,c):
-    require(c["rects"],"레이아웃에 도형이 없습니다.")
-    script=layout(c)
+def extract(work,c,children=None):
+    require(c["rects"] or c.get("placements"),"레이아웃에 도형이 없습니다.")
+    children=children or {}
+    script=layout(c,children)
     (work/"layout.tcl").write_text(script)
     out=invoke(work,[MAGIC,"-dnull","-noconsole","-rcfile",str(TECH/"magic/sky130A.magicrc")],
                "magic.log",script)
     count=re.search(r"Total DRC errors found: (\d+)",out)
     require("LAYOUT_DONE" in out and 'Using technology "sky130A"' in out and count and
             (work/"design.mag").exists(),"Magic 실행 실패. magic.log를 확인하세요.")
+    if children:
+        with zipfile.ZipFile(work/"magic.zip","w",zipfile.ZIP_DEFLATED) as bundle:
+            for key,doc in [("design",c),*(("hc_"+n,d) for n,d in children.items())]:
+                f=work/(key+".mag")
+                require(f.is_file(),key+" 레이아웃 저장 실패")
+                uses=re.findall(r"^use (\S+)\s+(\S+)",f.read_text(),re.M)
+                expected=[("hc_"+i["cell"],i["name"]) for i in doc.get("placements",[])]
+                require(sorted(uses)==sorted(expected),key+" 하위 레이아웃 배치 실패")
+                bundle.write(f,f.name)
     issues=[]
     for box,reason in re.findall(r"^VIOLATION\|([^|\n]*)\|(.*)$",out,re.M):
         issues.append({"box":[float(n)/2 for n in box.split()],"reason":reason})
@@ -276,10 +309,11 @@ def catalog(folder):
 
 def run(work,c,mode,name="design",library=None):
     validate(c)
-    if library is None and c.get("instances"):
+    if library is None and (c.get("instances") or c.get("placements")):
         library=catalog(BASE/"cells")
     children=hierarchy.resolve(name,c,library or {})
-    for child in children.values():
+    masks=hierarchy.resolve(name,c,library or {},physical=True)
+    for child in {**children,**masks}.values():
         validate(child)
     require(mode in ("sim","drc","lvs","all"),"실행 모드 오류")
     results={}
@@ -291,7 +325,7 @@ def run(work,c,mode,name="design",library=None):
     if mode!="drc":
         net=attempt("net",lambda:netlist(work,c,name,children))
     if mode in ("drc","lvs","all"):
-        drc=attempt("drc",lambda:extract(work,c))
+        drc=attempt("drc",lambda:extract(work,c,masks))
         if drc is not None:
             results["drc"]=drc
     if mode in ("lvs","all"):

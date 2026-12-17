@@ -1,3 +1,4 @@
+import {matrices,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
 import {instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
 import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
@@ -16,7 +17,7 @@ const hints={instance:'셀 선택 후 클릭으로 배치 · Esc 취소',select:
  stretch:'변·모서리 또는 배선 끝을 드래그 · 소자와 핀은 배선과 함께 이동',pan:'드래그 이동 · 휠 확대',
  wire:'시작점과 끝점 클릭 · Space 꺾기 · Esc 종료',rect:'드래그로 사각형 그리기 · 0.01 µm 단위',pin:'원하는 위치를 클릭해 핀 추가',
  label:'선택한 레이어 위를 클릭해 포트 추가',wave:'휠 확대 · 클릭 기준선 고정 · 더블클릭 초기화'};
-const s={stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
+const s={levels:16,orient:'R0',source:'',stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
  set sel(value){this.selection=Array.isArray(value)?value:value?[value]:[]},step:0.01,log:'',files:[],results:{}};
 let notice,reportId=0;
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(notice);notice=setTimeout(()=>$('toast').hidden=true,4000)}
@@ -44,7 +45,7 @@ function openCell(name,initialView,stack=[]){
  wait(async()=>{
   apply(await api('open',{name}),true);s.stack=stack;
   if(initialView==='wave'&&s.results.sim?.tran)s.view='wave';
-  if(initialView==='symbol')s.view='symbol';
+  if(['symbol','layout'].includes(initialView))s.view=initialView;
   $('inspector').scrollTop=0
  },'셀 여는 중')
 }
@@ -92,27 +93,77 @@ function editSymbol(fn){
 function parents(){
  return s.cells.filter(name=>s.symbols[name].children.includes(s.name))
 }
+const isLayout=()=>s.view==='layout';
+const uses=()=>isLayout()?'placements':'instances';
 function masters(){
- return s.cells.filter(name=>canPlace(s.symbols,s.name,name))
+ return s.cells.filter(name=>isLayout()?canUse(s.layouts,s.name,name):canPlace(s.symbols,s.name,name))
 }
 function descend(i){
- const item=s.cell.instances[i];
- openCell(item.cell,'sch',[...s.stack,{name:s.name,instance:item.name}])
+ const item=s.cell[uses()][i];
+ openCell(item.cell,s.view,[...s.stack,{name:s.name,instance:item.name,view:s.view}])
 }
 function ascend(index){
  if(!s.stack.length)return;
  const i=index??s.stack.length-1;
- openCell(s.stack[i].name,'sch',s.stack.slice(0,i))
+ openCell(s.stack[i].name,s.stack[i].view,s.stack.slice(0,i))
 }
 function place(x,y){
- if(!s.master||!canPlace(s.symbols,s.name,s.master)){toast('오른쪽에서 배치할 셀을 고르세요.');return}
- const i=s.cell.instances?.length||0;
+ if(!s.master||!masters().includes(s.master)){toast('오른쪽에서 배치할 셀을 고르세요.');return}
+ const key=uses(),i=s.cell[key]?.length||0;
  change(c=>{
-  c.instances??=[];
-  c.instances.push({name:instanceName(c),cell:s.master,x,y,flip:s.flip});
-  splitWires(c,s.symbols)
- },{key:'instances',i});
+  c[key]??=[];
+  const name=instanceName(c,isLayout()&&s.source||'X1',-1,key);
+  if(isLayout()){
+   c.placements.push({...atCorner(s.master,s.layouts,x,y,s.orient),name})
+  }else{
+   c.instances.push({name,cell:s.master,x,y,flip:s.flip});
+   splitWires(c,s.symbols)
+  }
+ },{key,i});
  tool('select')
+}
+const orientation=value=>'<label class="field">방향<select id="orient">'+options(Object.keys(matrices),value||'R0')+'</select></label>';
+function rotatePlacement(orient){
+ if(s.tool==='instance'){
+  s.orient=orient||nextRotation(s.orient);render()
+ }else if(s.sel?.key==='placements'){
+  const i=s.sel.i;
+  change(c=>{
+   const a=c.placements[i];
+   c.placements[i]=reorient(a,s.layouts,orient||nextRotation(a.orient))
+  })
+ }
+}
+function layoutPalette(){
+ const pending=unplaced(s.cell,s.layouts,s.name),list=masters();
+ const button=(k,name,size)=>'<button class="hier-row '+(s.master===k&&s.source===name?'on':'')+'" data-master="'+k+'" data-source="'+name+'"><b>'+(name||k)+'</b><span>'+(name?k:size)+'</span></button>';
+ const rows=list.map(k=>{
+  const [x,y,u,v]=bounds({cell:k,x:0,y:0},s.layouts);
+  return button(k,'',((u-x)/100).toFixed(1)+' × '+((v-y)/100).toFixed(1))
+ }).join('');
+ return block('레이아웃 배치',note('기준은 외곽의 왼쪽 아래입니다. R로 회전하고 클릭해 배치하세요.')+
+  orientation(s.orient)+(s.master?info('참조 셀',s.master):''))+
+  (pending.length?block('회로도에서 가져오기',pending.map(a=>button(a.cell,a.name)).join('')):'')+
+  block('셀 라이브러리 · µm',rows||note('배치할 레이아웃이 없습니다.'))
+}
+function layoutChildren(){
+ const items=s.cell.placements||[];
+ const pending=unplaced(s.cell,s.layouts,s.name);
+ if(!items.length&&!pending.length)return '';
+ const rows=items.map((a,i)=>'<button class="hier-row" data-down="'+i+'"><b>'+a.name+'</b><span>'+a.cell+' ↘</span></button>').join('');
+ return block('하위 레이아웃 · '+items.length,rows+
+  (pending.length?'<button class="full" data-tool="instance">회로도에서 가져오기 · '+pending.length+'개</button>':'')+
+  note('인스턴스 더블클릭으로 원본 열기 · Shift+E로 복귀'))
+}
+function placementProps(a,i,actions){
+ const [x,y,u,v]=bounds(a,s.layouts),pins=portsOf(a,s.layouts);
+ const matched=s.cell.instances?.find(t=>t.name===a.name&&t.cell===a.cell);
+ return info('참조 셀',a.cell)+'<label class="field">이름<input id="instanceName" maxlength="32" value="'+a.name+'"></label>'+
+  (matched?info('회로도',matched.name):note('같은 이름과 셀을 가진 회로도 인스턴스가 없습니다.'))+
+  '<button class="full" data-down="'+i+'">하위 레이아웃 열기 ↘</button>'+
+  orientation(a.orient)+field('원점 X (µm)','x',a.x/100,-200,200,.01)+field('원점 Y (µm)','y',a.y/100,-200,200,.01)+
+  info('크기 (µm)',((u-x)/100).toFixed(2)+' × '+((v-y)/100).toFixed(2))+actions+
+  (pins.length?'<h4>포트 · X, Y (µm)</h4>'+pins.map(([p,layer,px,py],j)=>'<button class="hier-row" data-focuspin="'+j+'"><b>'+p+'</b><span>'+layer+'<br>'+(px/100).toFixed(2)+', '+(py/100).toFixed(2)+'</span></button>').join(''):'')
 }
 function symbolPanel(){
  const sym=currentSymbol(),pins=spec().pins;
@@ -182,6 +233,11 @@ function tool(mode){
  if(mode==='instance'){
   const list=masters();
   if(!list.includes(s.master))s.master=list[0];
+  s.source='';s.orient='R0';
+  if(isLayout()){
+   const first=unplaced(s.cell,s.layouts,s.name)[0];
+   if(first){s.master=first.cell;s.source=first.name}
+  }
   s.flip=false;$('inspector').scrollTop=0
  }
  if(mode==='pin'||mode==='label'){
@@ -253,7 +309,7 @@ function library(){
  $('name').textContent=s.name;$('changed').textContent=dirty()?'●':'';
  $('status').textContent=dirty()?'변경됨':'저장됨';
  $('save').disabled=!dirty();$('undo').disabled=!s.history.length;$('redo').disabled=!s.future.length;
- $('cells').innerHTML=s.cells.map(n=>'<button class="'+(s.name===n?'on':'')+'" data-cell="'+n+'" title="'+n+'">'+n+(s.symbols[n].children.length?'<small>계층</small>':'')+'</button>').join('');
+ $('cells').innerHTML=s.cells.map(n=>'<button class="'+(s.name===n?'on':'')+'" data-cell="'+n+'" title="'+n+'">'+n+(s.layouts[n].placements.length?'<small class="mask-tag">LAY</small>':s.symbols[n].children.length?'<small>계층</small>':'')+'</button>').join('');
  $('actions').innerHTML=Object.keys(titles).map(k=>{
   const [status,cls]=badge(k);return '<button title="'+titles[k]+' 실행" data-run="'+k+'"><span>'+titles[k]+'<small>'+engines[k]+'</small></span><b class="badge '+cls+'">'+status+'</b></button>'
  }).join('');
@@ -288,11 +344,18 @@ function toolbar(){
    t=btn('tran','과도 해석',true)+'<b>'+benches[s.cell.test.bench]+' · 21.5 ns</b><div class="space"></div><button data-zoom="fit">전체 구간</button>'
   }else t=btn('tran','과도 해석',s.mode==='tran')+btn('dc','DC 스윕',s.mode==='dc')+'<div class="space"></div><b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>　<b style="color:#ffbd68">━ '+esc(signalName('probe'))+'</b>'
  }else{
-  const list=layout?{select:'선택',pan:'이동',rect:'사각형',label:'포트'}:{select:'선택',pan:'이동',instance:'인스턴스 I',wire:'배선 W',pmos:'PMOS',nmos:'NMOS',pin:'핀'};
+  const list=layout?{select:'선택',pan:'이동',instance:'인스턴스 I',rect:'사각형',label:'포트'}:{select:'선택',pan:'이동',instance:'인스턴스 I',wire:'배선 W',pmos:'PMOS',nmos:'NMOS',pin:'핀'};
   for(const [k,v] of Object.entries(list))t+=btn(k,v,s.tool===k);
   t+='<span class="separator"></span>'+btn('copy','복사 C',['copy','paste'].includes(s.tool))+btn('stretch','늘이기 S',s.tool==='stretch');
   if(s.clip?.view===s.view)t+=btn('paste','붙여넣기',s.tool==='paste');
-  if(layout)t+='<div class="space"></div><i class="sw" style="background:'+colors[s.layer]+'"></i><b>'+s.layer+'</b>';
+  if(layout){
+   t+='<div class="space"></div>';
+   if(s.cell.placements?.length){
+    t+='<select aria-label="계층 표시" id="levels">'+[[16,'전체 계층'],[1,'한 단계'],[0,'경계만']].map(([i,name])=>'<option value="'+i+'" '+(i===s.levels?'selected':'')+'>'+name+'</option>').join('')+'</select>';
+    if(s.tool==='select')$('hint').textContent='I 배치 · R 회전 · 더블클릭 하위 셀 · Shift+E 상위 셀 · Alt+클릭 겹침 선택'
+   }
+   t+='<i class="sw" style="background:'+colors[s.layer]+'"></i><b>'+s.layer+'</b>'
+  }
  }
  $('tools').innerHTML=t
 }
@@ -322,9 +385,10 @@ function properties(){
   '<label class="field">각 변 (µm)<input id="step" type="number" min="0.01" max="100" step="0.01" value="'+s.step+'"></label>'+
   '<div class="pair"><button id="shrink">− Shrink</button><button id="grow">＋ Grow</button></div>':'';
  if(s.selection.length>1)return info('선택',s.selection.length+'개')+sizing+actions;
- if(!z)return s.view==='layout'?note('도형을 선택해 좌표를 조정하거나 레이어를 골라 드래그하세요.'):
+ if(!z)return s.view==='layout'?info('직접 그린 도형',c.rects.length+'개')+info('포트',c.labels.length+'개')+note('I로 하위 레이아웃을 배치하거나 레이어를 선택해 그리세요.'):
   info('소자',mosCount(c,s.symbols)+' MOS')+info('핀',c.pins.length)+(c.instances?.length?info('인스턴스',c.instances.length+'개'):note('I로 하위 셀을 배치하거나 소자를 선택해 W와 L을 조정하세요.'));
  const a=c[z.key][z.i],d=z.key==='devices',l=z.key==='rects'||z.key==='labels';
+ if(z.key==='placements')return placementProps(a,z.i,actions);
  if(z.key==='instances'){
   const g=nets(c,s.symbols);
   return info('참조 셀',a.cell)+'<label class="field">이름<input id="instanceName" maxlength="32" value="'+a.name+'"></label>'+
@@ -380,8 +444,10 @@ function inspector(){
  }
  if(s.view==='layout'){
   if(r.drc?.count)h+=block('DRC · '+r.drc.count+'건',r.drc.issues.map((i,j)=>'<button class="issue" data-issue="'+j+'">'+esc(i.reason)+'</button>').join('')||note('magic.log 확인'));
-  h+=block('도형 속성',properties());
-  h+=block('레이어','<div class="pair">'+Object.entries(colors).map(([k,v])=>'<button class="layer '+(k===s.layer?'on':'')+'" data-layer="'+k+'" title="'+k+'"><i class="sw" style="background:'+v+'"></i>'+k+'</button>').join('')+'</div>');
+  if(s.tool==='instance')h+=layoutPalette();
+  else h+=block(s.sel?.key==='placements'?'인스턴스 속성':'레이아웃 속성',properties())+
+   (!s.selection.length&&s.tool==='select'?layoutChildren():'');
+  if(s.tool!=='instance')h+=block('레이어','<div class="pair">'+Object.entries(colors).map(([k,v])=>'<button class="layer '+(k===s.layer?'on':'')+'" data-layer="'+k+'" title="'+k+'"><i class="sw" style="background:'+v+'"></i>'+k+'</button>').join('')+'</div>');
  }
  if(s.view==='report'){
   h+=block('검증 결과',Object.keys(titles).map(k=>info(titles[k],badge(k)[0])+note(r[k]?.error||r[k]?.detail||'')).join(''));
@@ -403,7 +469,7 @@ function summary(){
 }
 function render(){
  if(!s.cell)return;
- const hash='#'+s.name+(['symbol','wave'].includes(s.view)?'/'+s.view:'');
+ const hash='#'+s.name+(['symbol','wave','layout'].includes(s.view)?'/'+s.view:'');
  if(location.hash!==hash)history.replaceState(null,'',hash);
  updateSymbol();library();toolbar();inspector();summary();draw()
 }
@@ -413,7 +479,11 @@ document.addEventListener('click',e=>{
  if(d.view)view(d.view);
  if(d.down!==undefined)descend(Number(d.down));
  if(d.up!==undefined)ascend(Number(d.up));
- if(d.master){s.master=d.master;render()}
+ if(d.master){s.master=d.master;s.source=d.source||'';s.preview=null;render()}
+ if(d.focuspin!==undefined&&s.sel?.key==='placements'){
+  const [,,x,y]=portsOf(s.cell.placements[s.sel.i],s.layouts)[Number(d.focuspin)];
+  focusBox([x-140,y-140,x+140,y+140])
+ }
  if(d.order!==undefined)editSymbol(o=>{
   const i=Number(d.order),j=i+Number(d.dir);
   [o.pins[i],o.pins[j]]=[o.pins[j],o.pins[i]]
@@ -423,7 +493,7 @@ document.addEventListener('click',e=>{
   if(s.tool==='instance'){s.flip=!s.flip;render()}
   else if(s.sel?.key==='instances')change(c=>{const a=c.instances[s.sel.i];a.flip=!a.flip})
  }
- if(d.cell)openCell(d.cell);
+ if(d.cell)openCell(d.cell,isLayout()?'layout':'sch');
  if(d.run)run(d.run);
  if(d.tool){
   if(d.tool==='copy')copy(true);
@@ -450,13 +520,15 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
  const el=e.target,k=el.dataset.field;
+ if(el.id==='levels'){s.levels=Number(el.value);draw()}
+ if(el.id==='orient')rotatePlacement(el.value);
  if(el.id==='shape')editSymbol(o=>o.kind=el.value);
  if(el.dataset.side!==undefined)editSymbol(o=>o.pins[Number(el.dataset.side)][1]=el.value);
- if(el.id==='instanceName'&&s.sel?.key==='instances'){
-  const i=s.sel.i,name=el.value.trim();
-  if(!/^X[A-Za-z0-9_]{1,31}$/.test(name)||/^XM\d+$/i.test(name)||instanceName(s.cell,name,i)!==name){
+ if(el.id==='instanceName'&&s.sel?.key===uses()){
+  const i=s.sel.i,name=el.value.trim(),key=uses();
+  if(!/^X[A-Za-z0-9_]{1,31}$/.test(name)||/^XM\d+$/i.test(name)||instanceName(s.cell,name,i,key)!==name){
    toast('중복되지 않는 X로 시작하는 이름을 입력하세요. XM + 숫자는 MOS 전용입니다.');render()
-  }else change(c=>c.instances[i].name=name)
+  }else change(c=>c[key][i].name=name)
  }
  if(el.id==='pinRole'){s.pinRole=el.value;s.roleChosen=true}
  if(el.id==='step'){
@@ -480,6 +552,7 @@ document.addEventListener('change',e=>{
   else if(s.sel){
    const {key,i}=s.sel;
    if(key==='devices')change(c=>c.devices[i][k]=v);
+   else if(key==='placements')change(c=>c.placements[i][k]=Math.round(v*100));
    else{
     const copy=[...s.cell[key][i]];copy[k]=Math.round(v*100);
     if(key==='rects'&&(copy[1]>=copy[3]||copy[2]>=copy[4])){toast('끝 좌표가 시작 좌표보다 커야 합니다.');render();return}
@@ -507,10 +580,11 @@ document.addEventListener('keydown',e=>{
  }
  if(e.ctrlKey&&['z','y'].includes(k)){e.preventDefault();undo(k==='y'||e.shiftKey);return}
  if(e.ctrlKey||e.altKey)return;
- if(s.view==='sch'&&k==='i')tool('instance');
+ if(editing&&k==='i')tool('instance');
+ if(isLayout()&&k==='r')rotatePlacement();
  if(s.view==='sch'&&k==='w')tool('wire');
  if(k==='e'&&e.shiftKey)ascend();
- else if(k==='e'&&s.sel?.key==='instances')descend(s.sel.i);
+ else if(k==='e'&&s.sel?.key===uses())descend(s.sel.i);
  if(editing&&k==='c')copy(true);
  if(editing&&k==='s')tool('stretch');
  if(k==='escape'){s.sel=null;tool('select')}if(k==='delete')remove();if(k==='f')fit();
@@ -518,7 +592,7 @@ document.addEventListener('keydown',e=>{
 });
 setup(s,{change,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
 function fromLink(){
- const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|symbol))?$/);
+ const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|symbol|layout))?$/);
  openCell(entry?.[1]||'inv',entry?.[2])
 }
 window.addEventListener('hashchange',fromLink);

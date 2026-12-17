@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import {
+  atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced
+} from './ui/physical.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {
   canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -137,4 +140,54 @@ test('custom symbol follows renamed and removed pins',()=>{
   assert.deepEqual(c.symbol.pins[0],['DATA','left']);
   removeItems(c,[ref('pins',0)]);
   assert.deepEqual(c.symbol.pins,[['OUT','right']]);
+});
+
+const layouts=Object.fromEntries(['tg','inv','hier_latch','hier_dff'].map(k=>[k,drawing(k)]));
+
+test('hierarchical layout shows routed geometry, transformed ports and child boundaries',()=>{
+  const [master,slave]=layouts.hier_dff.placements;
+  assert.deepEqual(bounds(master,layouts),[600,21,3000,1320]);
+  assert.deepEqual(bounds(slave,layouts),[3360,21,5760,1320]);
+  assert.deepEqual(portsOf(master,layouts).find(p=>p[0]==='D'),['D','metal2',632,540]);
+  const latch=layouts.hier_latch,fb=latch.placements[3];
+  assert.deepEqual(portsOf(fb,layouts)[0],['A','metal2',2176,540]);
+  assert.deepEqual(shapesOf(master,layouts,0),{rects:[],frames:[]});
+  const shallow=shapesOf(master,layouts,1);
+  assert.equal(shallow.rects.length,latch.rects.length);
+  assert.deepEqual(shallow.frames[3].box,[2480,21,2800,1320]);
+  assert.equal(shapesOf(master,layouts).rects.length,latch.rects.length+
+    2*(layouts.tg.rects.length+layouts.inv.rects.length));
+});
+
+test('all Magic placement transforms keep the chosen corner fixed when rotating',()=>{
+  const xy=[[2,3],[-3,2],[-2,-3],[3,-2],[2,-3],[-2,3],[3,2],[-3,-2]];
+  for(const [i,orient] of Object.keys(matrices).entries()){
+    assert.deepEqual(transform({orient,x:0,y:0},2,3).map(Math.round),xy[i]);
+    const original=atCorner('inv',layouts,-250,750,orient);
+    let p=original;
+    for(let k=0;k<4;k++){
+      const [left,bottom,right,top]=bounds(p,layouts);
+      assert.deepEqual([left,bottom],[-250,750]);
+      assert.deepEqual([right-left,top-bottom].sort((a,b)=>a-b),[300,824]);
+      p=reorient(p,layouts,nextRotation(p.orient))
+    }
+    assert.deepEqual(p,original);
+  }
+});
+
+test('layout copy and re-placement keep schematic instances independent and reject cycles',()=>{
+  const c=drawing('hier_dff'),before=structuredClone(c.instances);
+  assert.ok(canUse(layouts,'hier_dff','hier_latch'));
+  assert.ok(!canUse(layouts,'tg','hier_dff'));
+  assert.ok(!canUse(layouts,'hier_latch','hier_latch'));
+  assert.ok(!canUse(layouts,'inv','missing'));
+  assert.deepEqual(unplaced(c,layouts,'hier_dff'),[]);
+  const first=ref('placements',0),clip=clipboard(c,[first],'layout');
+  const selection=paste(c,clip,0,1800);
+  assert.deepEqual(c.placements.at(-1),{...c.placements[0],name:'XMASTER1',y:1800});
+  moveItems(c,selection,100,40,false);
+  assert.deepEqual(bounds(c.placements.at(-1),layouts),[700,1861,3100,3160]);
+  removeItems(c,[...selection,first]);
+  assert.deepEqual(unplaced(c,layouts,'hier_dff').map(p=>p.name),['XMASTER']);
+  assert.deepEqual(c.instances,before);
 });

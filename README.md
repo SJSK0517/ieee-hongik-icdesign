@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 계층 회로도 편집과 심볼 생성 | 웹 편집기, Xschem | SCH, SYM, 계층 SPICE |
 | DC 스윕과 과도 해석 | ngspice | 입출력·클록 파형, 전파 지연, DFF 동작 검증 |
-| 레이아웃 편집과 DRC | 웹 편집기, Magic | 오류 위치, MAG, GDSII |
+| 계층 레이아웃 편집과 DRC | 웹 편집기, Magic | 오류 위치, 계층 MAG, GDSII |
 | 회로도와 레이아웃 비교 | Netgen LVS | 핀, 연결, 소자 속성 비교 |
 
 ## 실행
@@ -28,6 +28,14 @@ python3 -B studio/server.py
 - `inv`와 `nand2`에서 DC 스윕과 전파 지연을 확인합니다.
 - [Transmission gate](http://127.0.0.1:8766/#tg/wave), [D 래치](http://127.0.0.1:8766/#d_latch/wave), [상승 에지 DFF](http://127.0.0.1:8766/#dff/wave)를 같은 데이터 패턴으로 구동해 전달과 저장 동작을 비교합니다. [실습 가이드](studio/README.md)에 회로 구성, 파형 읽는 법, DRC·LVS 오류 재현 방법이 있습니다.
 
+### 레이아웃에서 하위 셀 재사용하기
+
+[계층형 DFF 레이아웃](http://127.0.0.1:8766/#hier_dff/layout)의 XMASTER와 XSLAVE는 같은 [8T 래치 레이아웃](http://127.0.0.1:8766/#hier_latch/layout)을 참조합니다. 각 래치는 두 TG와 두 인버터로 구성됩니다. DFF에는 클록 반전용 인버터가 하나 더 들어갑니다.
+
+- **I**로 저장한 레이아웃을 배치하고 **R**로 회전합니다. 인스턴스를 더블클릭하면 하위 셀이 열립니다. **Shift+E**로 돌아옵니다.
+- 두 셀 모두 Magic DRC 오류 0건, Netgen LVS 일치입니다. GDS를 다시 읽고 검증한 결과도 같습니다. [배치와 검증 절차](studio/README.md#하위-셀로-만드는-계층형-레이아웃)를 따라 해보세요.
+- **전체 실행** 후 `magic.zip`을 풀어 `design.mag`를 열면 하위 셀이 함께 로드됩니다. `design.gds`에도 같은 계층이 유지됩니다.
+
 ### 심볼로 만든 DFF
 
 [계층형 DFF](http://127.0.0.1:8766/#tg_dff)에서 **XMASTER**를 더블클릭하면 [8T 래치](http://127.0.0.1:8766/#tg_latch)가 열립니다. 래치에서 **XIN**을 더블클릭하면 TG의 PMOS와 NMOS를 볼 수 있습니다. Shift+E로 한 단계 올라갑니다.
@@ -41,6 +49,6 @@ python3 -B studio/server.py
 - [studio/ui](studio/ui)에는 브라우저 편집기와 파형 뷰어가 있습니다.
 - [studio/server.py](studio/server.py)는 셀과 실행 결과를 관리하고 [studio/engine.py](studio/engine.py)는 설계 도구를 호출합니다.
 - [studio/cells](studio/cells)의 JSON 파일이 편집 원본입니다. `studio/results/`는 실행 시 만들어지며 Git에서 제외됩니다.
-- 저장소 루트에서 `python3 -B -m unittest discover -s studio -v`를 실행하면 실제 설계 도구로 일곱 예제와 오류 검출을 테스트합니다.
+- 저장소 루트에서 `python3 -B -m unittest discover -s studio -v`를 실행하면 실제 설계 도구로 아홉 예제와 오류 검출을 테스트합니다.
 
-1.8 V CMOS 계층 회로도와 평면 레이아웃을 지원합니다. 웹 화면의 시뮬레이션은 회로도 기준입니다. 클록을 쓰는 다섯 예제의 회귀 테스트는 Magic의 LVS용 추출 넷리스트로도 동작을 검사합니다.
+1.8 V CMOS 계층 회로도와 계층 레이아웃을 지원합니다. 웹 화면의 시뮬레이션은 회로도 기준입니다. 클록을 쓰는 일곱 예제의 회귀 테스트는 Magic의 LVS용 추출 넷리스트로도 동작을 검사합니다.

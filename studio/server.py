@@ -21,7 +21,7 @@ PORT=8766
 HOST=f"127.0.0.1:{PORT}"
 URL=f"http://{HOST}"
 LOCK=threading.Lock()
-EXPORTS={"design.sym","xschem.zip","design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
+EXPORTS={"magic.zip","design.sym","xschem.zip","design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
          "test.cir","tran.raw","dc.dat","tran.dat","xschem.log","ngspice.log",
          "magic.log","netgen.log","compare.out","layout.tcl"}
 NAME=hierarchy.CELL_NAME
@@ -46,6 +46,7 @@ def catalog():
 
 def version(name,cell,library):
     children=hierarchy.resolve(name,cell,library)
+    children.update(hierarchy.resolve(name,cell,library,physical=True))
     return revision([cell,children] if children else cell)
 
 def process(action,body):
@@ -70,6 +71,9 @@ def process(action,body):
         if not cell["pins"]:
             parents=[n for n,c in library.items() if any(i["cell"]==name for i in c.get("instances",[]))]
             engine.require(not parents, "이 셀을 참조하는 상위 셀이 있습니다. 마지막 핀을 삭제할 수 없습니다. " + ", ".join(parents))
+        if not cell["rects"] and not cell.get("placements"):
+            users=[n for n,c in library.items() if any(i["cell"]==name for i in c.get("placements",[]))]
+            engine.require(not users,"상위 셀에서 사용하는 레이아웃을 비울 수 없습니다. " + ", ".join(users))
         library[name]=cell
         version(name,cell,library)
         store(path,cell)
@@ -102,6 +106,8 @@ def process(action,body):
             store(state,{"revision":rev,"results":result})
     files=sorted(file for file in EXPORTS if result and (folder/file).is_file())
     return {"name":name,"cell":cell,"revision":rev,"results":result,"files":files,
+            "layouts":{n:{"rects":c["rects"],"labels":c["labels"],"placements":c.get("placements",[])}
+                       for n,c in library.items()},
             "cells":sorted(library),"symbols":{n:hierarchy.symbol(n,c) for n,c in library.items()}}
 
 class Handler(BaseHTTPRequestHandler):
@@ -122,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:

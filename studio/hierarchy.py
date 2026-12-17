@@ -14,13 +14,19 @@ def pin_role(row, test):
             "B":"high" if test.get("b",1) else "low"}.get(row[0].upper(), "io")
 
 
-def validate(c):
-    instances = c.get("instances", [])
+# getcell rotates clockwise. R90 here means counter-clockwise in layout coordinates.
+ORIENT = {"R0":"", "R90":"270", "R180":"180", "R270":"90",
+          "MX":"v", "MY":"h", "MXR90":"90v", "MYR90":"90h"}
+
+
+def validate_instances(c, physical):
+    instances = c.get("placements" if physical else "instances", [])
     if not isinstance(instances, list) or len(instances) > 128:
         raise ValueError("인스턴스 목록 오류 · 최대 128개")
     used = set()
     for inst in instances:
-        if not isinstance(inst, dict) or set(inst) - {"name","cell","x","y","flip"}:
+        allowed = {"name","cell","x","y","orient" if physical else "flip"}
+        if not isinstance(inst, dict) or set(inst) - allowed:
             raise ValueError("인스턴스 형식 오류")
         name = inst["name"]
         if not INSTANCE_NAME.fullmatch(name) or re.fullmatch(r"XM\d+", name, re.I):
@@ -30,6 +36,13 @@ def validate(c):
         used.add(name.upper())
         if not re.fullmatch(CELL_NAME, inst["cell"]) or type(inst.get("flip", False)) is not bool:
             raise ValueError("참조 셀 이름 또는 방향 오류")
+        if physical and inst.get("orient","R0") not in ORIENT:
+            raise ValueError("레이아웃 회전·반전 방향 오류")
+
+
+def validate(c):
+    validate_instances(c, False)
+    validate_instances(c, True)
     spec = c.get("symbol", {})
     if not isinstance(spec,dict) or set(spec) - {"kind","pins"} or spec.get("kind","block") not in KINDS:
         raise ValueError("심볼 형식 오류")
@@ -74,18 +87,22 @@ def symbol(name, c):
                 children=[i["cell"] for i in c.get("instances",[])], mos=len(c["devices"]))
 
 
-def resolve(name, top, library):
+def resolve(name, top, library, physical=False):
     """Return reachable definitions once. Bound costs even for repeated subtrees."""
     found, costs = {}, {}
+    field="placements" if physical else "instances"
     def walk(key, c, path):
         if key in path:
             raise ValueError("순환 참조 · " + " → ".join(path+[key]))
         if key in costs:
             return costs[key]
         cost, depth = 1+len(c["devices"]), 1
-        for inst in c.get("instances", []):
+        for inst in c.get(field, []):
             child = inst["cell"]
-            if child not in library or not library[child]["pins"]:
+            if physical:
+                if child not in library or not (library[child]["rects"] or library[child].get("placements")):
+                    raise ValueError(f"{key} / {inst['name']} · {child} 레이아웃이 비어 있습니다.")
+            elif child not in library or not library[child]["pins"]:
                 raise ValueError(f"{key} / {inst['name']} · {child} 셀이나 핀이 없습니다.")
             if len(path) >= 15:
                 raise ValueError("지원하는 계층 깊이는 16단계입니다.")
