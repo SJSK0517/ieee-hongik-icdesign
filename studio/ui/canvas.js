@@ -1,6 +1,7 @@
 import {mosLabel} from './mos.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
 import {spacingChecker} from './spacing.js';
+import {layoutNets} from './connectivity.js';
 import {viaTypes,viaLayers,viaMasks,viaRects,viaBounds,viaSnap} from './via.js';
 import {frameLayer,itemLayer,atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
@@ -314,6 +315,61 @@ function spacingMarks(paths,vias){
  if(alert.lastElementChild.textContent!==msg)alert.lastElementChild.textContent=msg;
  return b
 }
+function highlightNet(net){
+ let pins='',outline='';
+ for(const {rect:[layer,x,y,u,v],depth} of net.shapes){
+  if(depth>s.levels||!s.filters.visible(layer))continue;
+  const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k;
+  if(a>W||a+w<0||t>H||t+h<0)continue;
+  if(x===u&&y===v){
+   pins+='<circle cx="'+a+'" cy="'+t+'" r="6" fill="none" stroke="#aafff1" stroke-width="2"/>'
+  }else outline+='M'+a+' '+t+'h'+w+'v'+h+'h-'+w+'Z'
+ }
+ // One fill keeps pads visible even with several cuts at the same position.
+ return '<g data-net-highlight=""><path d="'+outline+'" fill="#00ffdf" fill-opacity=".26" stroke="#66ffea" stroke-width="1.8"/>'+pins+'</g>'
+}
+function shortMarks(conflicts){
+ const alert=$('shortAlert');
+ const seen=new Set();
+ let b='',primary;
+ for(const issue of conflicts){
+  const {box:[x,y,u,v],layer,uncertain}=issue;
+  const key=[layer,x,y,u,v].join();
+  if(seen.has(key))continue;
+  const w=Math.max(14,(u-x)*z.k),h=Math.max(14,(v-y)*z.k);
+  const a=X((x+u)/2)-w/2,t=Y((y+v)/2)-h/2;
+  if(a>W||a+w<0||t>H||t+h<0)continue;
+  seen.add(key);
+  if(!primary||primary.uncertain&&!uncertain)primary=issue;
+  const color=uncertain?'#ffaf42':'#ff3654';
+  b+=rect(a,t,w,h,color,color,'stroke-width="3" fill-opacity=".8" rx="2" data-short="'+layer+'"')+
+     line(a+2,t+2,a+w-2,t+h-2,white,2.2)+line(a+2,t+h-2,a+w-2,t+2,white,2.2)
+ }
+ alert.hidden=!primary;
+ if(primary){
+  const {from,to,layer,uncertain}=primary;
+  alert.classList.toggle('uncertain',!!uncertain);
+  alert.firstElementChild.textContent=uncertain?'연결 확인':'SHORT';
+  alert.lastElementChild.textContent=from.name+' ↔ '+to.name+' · '+layer+(seen.size>1?' 외 '+(seen.size-1)+'곳':'')
+ }
+ return b
+}
+function netMarks(paths,vias){
+ const badge=$('activeNet'),glow=$('netGlow');
+ const highlight=s.netHighlight&&(s.tool==='path'||s.tool==='via');
+ if(!highlight&&!s.shortCheck||s.drag?.delta||s.drag?.next){
+  badge.hidden=$('shortAlert').hidden=true;
+  glow.replaceChildren();
+  return ''
+ }
+ s.layoutNets??=layoutNets(s.cell,s.layouts,s.symbols);
+ const hover=s.tool==='path'&&!s.route.started&&s.preview?[s.layer,...s.preview]:null;
+ const {source,conflicts}=s.layoutNets.probe(paths,vias,hover);
+ badge.hidden=!highlight||!source;
+ if(!badge.hidden)badge.lastElementChild.textContent=source.name;
+ glow.innerHTML=badge.hidden?'':highlightNet(source);
+ return shortMarks(s.shortCheck?conflicts:[])
+}
 // Mouse tracking replaces only this overlay. The preview and spacing check
 // share the same snapped endpoint, bend order, widths and auto-via stack.
 function drawRouting(){
@@ -336,7 +392,7 @@ function drawRouting(){
   b+=traceVia(vias[0]);
   if(s.pathSnap)b+=line(X(x)-9,Y(y),X(x)+9,Y(y),teal)+line(X(x),Y(y)-9,X(x),Y(y)+9,teal)
  }
- overlay.innerHTML=b+spacingMarks(paths,vias)
+ overlay.innerHTML=b+spacingMarks(paths,vias)+netMarks(paths,vias)
 }
 function physical(){
  rulerBoxes=[];
@@ -363,6 +419,7 @@ function physical(){
  });
  (c.paths||[]).forEach((p,i)=>b+=tracePath(translated('paths',i,p),i));
  b+=traceVias(c.vias||[],true);
+ b+='<g id="netGlow" pointer-events="none"></g>';
  items.forEach((p,i)=>{
   if(chosen('placements',i)||s.levels===0||z.k>.56||s.tool==='path'||s.tool==='via'||(s.layouts[p.cell].mos&&z.k>=.38))b+=maskPorts(p)
  });

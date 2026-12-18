@@ -2,6 +2,7 @@ import rules from './via.json' with {type:'json'};
 
 // Dimensions are Magic paint rectangles on the lab's 0.01 µm grid.
 export const viaTypes=rules.cuts;
+export const routingLayers=rules.layers;
 export const defaultWidths=rules.widths;
 export const minWidths=rules.minWidths;
 export function adjacentLayer(layer,direction){

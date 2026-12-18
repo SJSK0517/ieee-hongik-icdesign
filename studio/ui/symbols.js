@@ -47,6 +47,9 @@ export function nets(c,lib){
     }
   }
   return {
+    key,
+    label:(x,y)=>names.get(key(x,y)),
+    wired:(x,y)=>sizes.has([x,y].join()),
     color:(x,y)=>palette[roles.get(key(x,y))]||normal,
     name:(x,y,self)=>{
       const k=key(x,y);

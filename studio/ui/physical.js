@@ -102,12 +102,15 @@ export function nextRotation(orient='R0'){
   const [a,b,c,d]=matrices[orient];
   return Object.keys(matrices).find(k=>matrices[k].join()===[-c,-d,a,b].join())
 }
-export function shapesOf(item,lib,levels=16){
+export function shapesOf(item,lib,levels=16,depths=null,depth=1){
   const view=lib[variant(item)],rects=[],frames=[];
   if(levels>0){
-    for(const [layer,...box] of view.rects)rects.push([layer,...transformBox(item,box)]);
+    for(const [layer,...box] of view.rects){
+      rects.push([layer,...transformBox(item,box)]);
+      depths?.push(depth)
+    }
     for(const child of view.placements||[]){
-      const sub=shapesOf(child,lib,levels-1);
+      const sub=shapesOf(child,lib,levels-1,depths,depth+1);
       for(const [layer,...box] of sub.rects)rects.push([layer,...transformBox(item,box)]);
       frames.push({name:child.name,cell:child.cell,box:transformBox(item,bounds(child,lib))});
       for(const frame of sub.frames)frames.push({...frame,box:transformBox(item,frame.box),nested:true})

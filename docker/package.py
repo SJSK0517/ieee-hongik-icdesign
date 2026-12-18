@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "hongik-ic-lab:sky130a-0.5.0"
+TAG = "hongik-ic-lab:sky130a-0.6.0"
 IMAGE = "hongik-ic-lab.tar"
 LAUNCHERS = ("Start_Design_Environment.bat", "Stop_Design_Environment.bat")
 SOURCES = ("Dockerfile", ".dockerignore", "compose.yaml", ".gitattributes",

@@ -10,6 +10,7 @@ import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath,
 import {viaStack,viaRects,newVias,viaSnap,viaBounds,defaultVia,checkVia,defaultWidths,adjacentLayer,minWidths} from './ui/via.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {spacingGap,spacingChecker} from './ui/spacing.js';
+import {layoutNets} from './ui/connectivity.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
   paste, removeItems, rename, resize, roleOf, splitWires
@@ -285,6 +286,90 @@ test('near-axis clicks avoid tiny jogs, Shift locks an axis and Alt preserves gr
   assert.deepEqual(pathPoint([98,27],[0,0],2,true),[98,0]);
   assert.deepEqual(pathPoint([101,51],[100,0],2,false,true),[101,51]);
   assert.deepEqual(pathPoint([102,6],[0,0],2),[102,6]);
+});
+
+test('routing follows same-layer edges through bends and cuts, never a corner or a bare crossing',()=>{
+  const cell={rects:[['metal1',0,0,100,40],['metal1',100,0,120,70],['metal1',120,70,160,110],
+    ['metal2',40,-100,80,100]],labels:[['A','metal1',10,20],['B','metal2',50,90],['C','metal1',130,80]]};
+  const graph=layoutNets(cell);
+  const at=(layer,x,y)=>graph.probe([],[],[layer,x,y]).source;
+  assert.deepEqual(graph.shorts,[]);
+  assert.equal(at('metal1',110,50),at('metal1',50,10));
+  assert.equal(at('metal1',130,90).name,'C');
+  assert.equal(at('metal2',50,10).name,'B');
+  const via={type:'via1',x:60,y:20,rows:1,cols:1};
+  const draft=graph.probe([],[via]);
+  assert.equal(draft.source.name,'A');
+  assert.equal(draft.conflicts[0].to.name,'B');
+  assert.equal(draft.conflicts[0].layer,'metal2');
+  assert.equal(layoutNets({...cell,vias:[via]}).shorts.length,1);
+  const connected=layoutNets({...cell,labels:cell.labels.slice(0,1),vias:[via]});
+  assert.equal(connected.probe([],[],['metal2',60,-80]).source.name,'A');
+  assert.equal(connected.shorts.length,0);
+});
+
+test('short detection uses square caps, preserves the start net and does not alter cell data',()=>{
+  const c={rects:[['metal1',0,0,50,40],['metal1',150,0,200,40]],
+    labels:[['IN','metal1',20,20],['OUT','metal1',180,20]]};
+  const saved=JSON.stringify(c),g=layoutNets(c);
+  const route=x=>g.probe([{layer:'metal1',width:20,points:[[180,20],[x,20]]}]);
+  assert.deepEqual(route(61).conflicts,[]);
+  const {source,conflicts}=route(60);
+  assert.equal(source.name,'OUT');assert.equal(conflicts[0].to.name,'IN');
+  assert.deepEqual(conflicts[0].box,[50,10,50,30]);
+  assert.equal(conflicts[0].uncertain,false);
+  assert.deepEqual(route(120).conflicts,[]);
+  assert.equal(JSON.stringify(c),saved);
+  const blank=layoutNets({...c,labels:[]});
+  const p={layer:'metal1',width:20,points:[[180,20],[30,20]]};
+  assert.equal(blank.probe([p]).conflicts[0].uncertain,true);
+  assert.equal(layoutNets({...c,paths:[p]}).shorts.length,1);
+  const withStub=layoutNets({...c,rects:[...c.rects,['metal1',230,0,270,40]]});
+  const mixed=withStub.probe([{...p,points:[[250,20],[30,20]]}]);
+  assert(mixed.conflicts.some(g=>!g.uncertain&&g.from.name==='OUT'&&g.to.name==='IN'));
+});
+
+test('automatic stacks check every intermediate metal and preserve the first net across layers',()=>{
+  const c={rects:[['metal1',0,0,50,40],['metal3',118,0,150,40],['metal5',320,0,500,40]],
+    labels:[['A','metal1',20,20],['B','metal3',130,20],['C','metal5',450,20]]};
+  const draft=new PathDraft();
+  draft.extend([20,20]);draft.extend([100,20]);draft.switchLayer('metal1',20,'metal5');draft.extend([300,20]);
+  const {paths,vias}=draft.finish({},'metal5',200);
+  const result=layoutNets(c).probe(paths,vias);
+  assert.equal(result.source.name,'A');
+  assert.deepEqual(result.conflicts.map(i=>[i.to.name,i.layer]),[['B','metal3'],['C','metal5']]);
+  assert.equal(layoutNets({...c,labels:[c.labels[0]],paths,vias}).probe([],[],['metal5',460,20]).source.name,'A');
+});
+
+test('unrouted mirrored instance ports share schematic intent across transformed layouts',()=>{
+  const layouts={unit:{rects:[['metal1',0,0,40,40]],labels:[['A','metal1',20,20]]}};
+  const symbols={unit:{ports:[{name:'A',x:10,y:0}]}};
+  const c={pins:[['D',0,0]],wires:[[0,0,10,0],[10,0,90,0]],instances:[
+    {cell:'unit',name:'X1',x:0,y:0},{cell:'unit',name:'X2',x:100,y:0,flip:true}],
+    placements:[{cell:'unit',name:'X1',x:0,y:0},{cell:'unit',name:'X2',orient:'R90',x:200,y:0}]};
+  const g=layoutNets(c,layouts,symbols);
+  const route={layer:'metal1',width:20,points:[[20,20],[180,20]]};
+  const {source,conflicts}=g.probe([route]);
+  assert.equal(source.name,'D');assert.equal(source.shapes.length,4);
+  assert.deepEqual(conflicts,[]);
+  const internal=layoutNets({...c,pins:[]},layouts,symbols);
+  assert.equal(internal.probe([route]).source.name,'X1.A');
+  assert.deepEqual(internal.probe([route]).conflicts,[]);
+});
+
+test('MOS terminals keep gate, source and drain independent, including layoutName mappings',()=>{
+  const layouts={nmos:drawing('nmos'),pmos:drawing('pmos')};
+  for(const kind of ['nmos','pmos']){
+    const y=kind==='pmos'?30:-30;
+    const c={devices:[{kind,x:0,y:0,layoutName:'X1'}],placements:[{name:'X1',cell:kind,x:0,y:0}],
+      pins:[['OUT',20,y],['IN',-20,0],['S',20,-y],['B',20,0]]};
+    const g=layoutNets(c,layouts);
+    assert.equal(g.shorts.length,0);
+    for(const [pin,...site] of layouts[kind].labels){
+      const name={G:'IN',D:'OUT'}[pin]||pin;
+      assert.equal(g.probe([],[],site).source.name,name);
+    }
+  }
 });
 
 test('live spacing uses exact edges, Euclidean corners, layer and wide-metal limits',()=>{

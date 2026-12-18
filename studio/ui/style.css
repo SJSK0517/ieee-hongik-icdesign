@@ -51,20 +51,35 @@ nav{padding:0 12px;gap:0;overflow:auto}
 nav button{border-radius:0;border:0;border-bottom:3px solid transparent;background:none;color:#536479;height:100%;padding:3px 17px 0}
 nav .on{color:var(--blue);border-color:var(--blue)}
 #undo,#redo{font-size:20px;padding:2px 9px}
-#liveDrc{flex:none;margin-right:10px;padding:0 10px;height:30px;border:1px solid #c6d2e0;border-radius:6px;font-size:12px}
-#liveDrc i{display:inline-block;position:relative;vertical-align:middle;margin-left:7px;width:26px;height:14px;border-radius:10px;background:#8191a5}
-#liveDrc i::after{content:"";position:absolute;left:2px;top:2px;width:10px;height:10px;background:white;border-radius:50%}
-#liveDrc[aria-pressed="true"]{background:#e0f7f0;border-color:#9ddacb;color:#066554}
-#liveDrc[aria-pressed="true"] i{background:#087968}
-#liveDrc[aria-pressed="true"] i::after{left:14px}
-#liveDrc:hover{border-color:#1b8796}
-#spacingAlert{position:absolute;top:12px;left:12px;pointer-events:none;max-width:calc(100% - 24px);padding:6px 10px;border:1px solid #ff687d;border-radius:6px;color:#fff2f3;background:#361527f5;box-shadow:0 2px 8px #050e1d66}
-#spacingAlert strong{font-size:12px;color:#ff94a3;margin-right:9px}
-#spacingAlert span{font:600 13px var(--mono)}
-@media(max-width:960px){
- #liveDrc{padding:0 5px;margin-right:2px}
- #liveDrc span{display:none}
+#routingOptions{display:flex;gap:5px;align-items:center;margin-right:6px}
+#routingOptions button{flex:none;padding:0 9px;height:30px;border:1px solid #c6d2e0;border-radius:6px;font-size:12px}
+#routingOptions button i{display:inline-block;position:relative;vertical-align:middle;margin-left:7px;width:26px;height:14px;border-radius:10px;background:#8191a5}
+#routingOptions button i::after{content:"";position:absolute;left:2px;top:2px;width:10px;height:10px;background:white;border-radius:50%}
+#routingOptions button[aria-pressed="true"]{background:#e0f7f0;border-color:#9ddacb;color:#066554}
+#routingOptions button[aria-pressed="true"] i{background:#087968}
+#routingOptions button[aria-pressed="true"] i::after{left:14px}
+#routingOptions button:hover{border-color:#1b8796}
+#routeNotices{position:absolute;top:12px;left:12px;pointer-events:none;max-width:calc(100% - 24px);display:flex;gap:6px;flex-wrap:wrap}
+#routeNotices>div{padding:6px 10px;border:1px solid #ff687d;border-radius:6px;color:#fff2f3;background:#361527f5;box-shadow:0 2px 8px #050e1d66;overflow-wrap:anywhere}
+#routeNotices strong{font-size:12px;color:#ff94a3;margin-right:9px}
+#routeNotices span{font:600 13px var(--mono)}
+#routeNotices #activeNet{border-color:#54e6d1;background:#0a3238f5;color:#f0fffa}
+#activeNet strong{color:#62ffe6}
+#routeNotices #shortAlert{background:#951932f5;border-color:#ff8a9c}
+#shortAlert strong{color:white}
+#routeNotices #shortAlert.uncertain{background:#673910f5;border-color:#ffb45a}
+@media(max-width:1270px){
+ #routingOptions button{padding:0 5px;font-size:11px}
+ #routingOptions button i{width:20px;margin-left:4px}
+ #routingOptions button[aria-pressed="true"] i::after{left:8px}
+ nav:has(#routingOptions:not([hidden])) [data-view]{padding-inline:7px;font-size:13px}
  #undo,#redo{padding-inline:5px}
+}
+@media(max-width:1000px){
+ #workspace:has(#routingOptions:not([hidden])){grid-template-rows:78px auto minmax(0,1fr) 32px auto}
+ nav:has(#routingOptions:not([hidden])){flex-wrap:wrap;padding-inline:5px}
+ nav:has(#routingOptions:not([hidden]))>button{height:40px}
+ #routingOptions{order:1;width:100%;margin:0 0 4px;justify-content:center}
 }
 #tools,#board,#readout,#zoom{background:var(--dark);color:#d7e3f0}
 #tools{background:#192736;border-bottom:1px solid #334152;padding:0 12px;gap:5px;overflow:auto}

@@ -73,7 +73,7 @@ function group(rects){
 
 // Index the fixed geometry by layer and X extent once per edit. A long wire
 // starting far to the left must still be found by a small query near its end.
-function makeIndex(rects){
+export function makeIndex(rects){
   const layers=group(rects);
   const index=new Map();
   for(const [layer,rows] of layers){
