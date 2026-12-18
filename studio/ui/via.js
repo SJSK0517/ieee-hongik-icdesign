@@ -2,12 +2,20 @@ import rules from './via.json' with {type:'json'};
 
 // Dimensions are Magic paint rectangles on the lab's 0.01 µm grid.
 export const viaTypes=rules.cuts;
+export const defaultWidths=rules.widths;
+export const minWidths=rules.minWidths;
+export function adjacentLayer(layer,direction){
+  const i=rules.layers.indexOf(layer);
+  if(i>=0)return rules.layers[i+direction]
+}
 export const maxSide=rules.maxSide;
 export const viaLayers=type=>rules.layers.slice(viaTypes.indexOf(type),viaTypes.indexOf(type)+2);
 export const viaMasks=via=>[...viaLayers(via.type),via.type];
 export function defaultVia(layer){
   if(viaTypes.includes(layer))return layer;
-  return viaTypes[rules.layers.indexOf(layer)]||'via1'
+  // Keep M1 ↔ M2 as the default pair. Higher metals connect down one level.
+  const i=rules.layers.indexOf(layer);
+  return viaTypes[i>rules.layers.indexOf('metal1')?i-1:i]||'via1'
 }
 
 export function viaStack(from,to,[x,y]){
@@ -18,21 +26,21 @@ export function viaStack(from,to,[x,y]){
 }
 
 export function viaRects({type,x,y,rows,cols}){
-  const {pitch,pads,sizes,layers}=rules,i=viaTypes.indexOf(type);
+  const {pitch,pads,paint}=rules.geometry[type];
   const dx=(cols-1)*pitch/2,dy=(rows-1)*pitch/2;
-  const boxes=[i,i+1].map(j=>{
+  const boxes=viaLayers(type).map((layer,j)=>{
     const h=pads[j]/2;
-    return [layers[j],x-dx-h,y-dy-h,x+dx+h,y+dy+h]
+    return [layer,x-dx-h,y-dy-h,x+dx+h,y+dy+h]
   });
-  const h=sizes[i]/2;
+  const h=paint/2;
   for(let b=y-dy;b<=y+dy;b+=pitch)
     for(let a=x-dx;a<=x+dx;a+=pitch)boxes.push([type,a-h,b-h,a+h,b+h]);
   return boxes
 }
 
 export function viaBounds({type,x,y,cols,rows}){
-  const i=viaTypes.indexOf(type),pad=Math.max(rules.pads[i],rules.pads[i+1]);
-  const w=((cols-1)*rules.pitch+pad)/2,h=((rows-1)*rules.pitch+pad)/2;
+  const {pitch,pads}=rules.geometry[type],pad=Math.max(...pads);
+  const w=((cols-1)*pitch+pad)/2,h=((rows-1)*pitch+pad)/2;
   return [x-w,y-h,x+w,y+h]
 }
 

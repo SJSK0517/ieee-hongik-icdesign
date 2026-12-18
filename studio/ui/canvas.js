@@ -1,11 +1,17 @@
 import {mosLabel} from './mos.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
-import {viaLayers,viaMasks,viaRects,viaBounds,viaSnap} from './via.js';
+import {viaTypes,viaLayers,viaMasks,viaRects,viaBounds,viaSnap} from './via.js';
 import {frameLayer,itemLayer,atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
 import {shift,handles,resize,roleOf,moveItems,paste,splitWires,instancePins,canPlace} from './edit.js';
 // World coordinates: Xschem units (Y down) and Magic lambda (Y up).
-export const colors={nwell:'#8597fc',ndiff:'#51dd92',pdiff:'#ff786a',poly:'#ffae45',psubdiff:'#ff9ebb',nsubdiff:'#90dbc9',locali:'#6dcaf8',metal1:'#608aff',metal2:'#b980ff',ndiffc:'#b5ffe4',pdiffc:'#ffcfb8',polycont:'#ffe58f',psubdiffcont:'#ffcee2',nsubdiffcont:'#acfff2',viali:'#e0f0ff',via1:'#f1caff'};
+export const colors={
+ nwell:'#8597fc',ndiff:'#51dd92',pdiff:'#ff786a',poly:'#ffae45',psubdiff:'#ff9ebb',nsubdiff:'#90dbc9',locali:'#6dcaf8',
+ metal1:'#608aff',metal2:'#b980ff',metal3:'#14d6c0',metal4:'#ff609e',metal5:'#ffdc52',
+ ndiffc:'#b5ffe4',pdiffc:'#ffcfb8',polycont:'#ffe58f',psubdiffcont:'#ffcee2',nsubdiffcont:'#acfff2',
+ viali:'#e0f0ff',via1:'#f1caff',via2:'#99fff5',via3:'#ffbbdb',via4:'#fff4b3'
+};
+const cutLayers=new Set(['ndiffc','pdiffc','psubdiffcont','nsubdiffcont',...viaTypes]);
 const $=id=>document.getElementById(id);
 const svg=$('canvas'),teal='#59e4c7',amber='#ffbd68',white='#eff6ff',red='#ff647c';
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
@@ -167,10 +173,11 @@ function circuit(){
  if(s.tool==='wire'&&s.preview&&s.start)for(const [x,y,u,v] of route(s.start,s.preview))b+=line(X(x),Y(y),X(u),Y(v),amber,2,'stroke-dasharray="6 4"');
  return b
 }
-const order=Object.keys(colors);
+// Paint the larger upper vias first so a stack looks the same in both routing directions.
+const order=[...Object.keys(colors).filter(l=>!viaTypes.includes(l)),...viaTypes.slice().reverse()];
 function painted([layer,x,y,u,v],selected=false,child=false){
  if(!s.filters.visible(layer))return '';
- const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k,col=colors[layer],cut=order.indexOf(layer)>=9;
+ const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k,col=colors[layer],cut=cutLayers.has(layer);
  if(a>W||t>H||a+w<0||t+h<0)return '';
  if(s.tool==='ruler')rulerBoxes.push([x,y,u,v]);
  const opacity=cut?.9:layer==='nwell'?.12:child?.38:.5;
@@ -271,6 +278,11 @@ function traceVia(via,i=-1){
  }
  return b
 }
+function traceVias(vias,stored=false){
+ return vias.map((v,i)=>[stored?translated('vias',i,v):v,stored?i:-1])
+  .sort(([a],[b])=>order.indexOf(a.type)-order.indexOf(b.type))
+  .map(([v,i])=>traceVia(v,i)).join('')
+}
 function routePreview(){
  const draft=s.route,points=s.preview&&draft.started?extendPath(draft.points,s.preview,s.reverse):draft.points;
  const vias=draft.vias(s.layer);
@@ -278,7 +290,7 @@ function routePreview(){
  let b=draft.legs.map(p=>tracePath(p,-1,true)).join('');
  b+=tracePath({layer:s.layer,width:s.widths[s.layer],points},-1,true);
  if(s.filters.visible(s.layer))for(const [x,y] of draft.points)b+=rect(X(x)-3,Y(y)-3,6,6,amber,'#122132');
- for(const via of vias)b+=traceVia(via);
+ b+=traceVias(vias);
  if(s.preview&&s.pathSnap)b+=rect(X(s.preview[0])-7,Y(s.preview[1])-7,14,14,'none',teal,'stroke-width="2"');
  return b
 }
@@ -306,7 +318,7 @@ function physical(){
   b+=painted(box,chosen('rects',i))
  });
  (c.paths||[]).forEach((p,i)=>b+=tracePath(translated('paths',i,p),i));
- (c.vias||[]).forEach((v,i)=>b+=traceVia(translated('vias',i,v),i));
+ b+=traceVias(c.vias||[],true);
  items.forEach((p,i)=>{
   if(chosen('placements',i)||s.levels===0||z.k>.56||s.tool==='path'||s.tool==='via'||(s.layouts[p.cell].mos&&z.k>=.38))b+=maskPorts(p)
  });
@@ -568,6 +580,7 @@ function hiddenCopyLayer(){
 function ghost(){
  if(hiddenCopyLayer())return '';
  const [x,y]=s.preview,[u,v]=s.clip.anchor;
+ const vias=[];
  let b='<g opacity=".76" stroke-dasharray="5 3">';
  for(const {key,item} of s.clip.parts){
   const row=shift(item,key,x-u,y-v);
@@ -579,7 +592,7 @@ function ghost(){
   }else if(key==='paths'){
    b+=tracePath(row,-1,true)
   }else if(key==='vias'){
-   b+=traceVia(row)
+   vias.push(row)
   }else if(key==='placements'){
    b+=mask(row,-1,true)
   }else if(key==='instances'){
@@ -590,7 +603,7 @@ function ghost(){
    const [a,t]=row.slice(-2);b+=dot(X(a),Y(t),4,amber)+text(X(a)+6,Y(t),row[0],amber);
   }
  }
- return b+'</g>'
+ return b+traceVias(vias)+'</g>'
 }
 function findHandle(sel,[x,y],nearest=false){
  if(!sel)return;

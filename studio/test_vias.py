@@ -43,8 +43,8 @@ class Vias(unittest.TestCase):
             self.assertNotEqual(saved["revision"],server.process("open",dict(name="parent"))["revision"])
 
     def test_array_drc(self):
-        vias=[dict(self.via,x=500*i,y=0,type=kind,rows=8,cols=8)
-              for i,kind in enumerate(("polycont","viali","via1"))]
+        vias=[dict(self.via,x=2000*i,y=y,type=kind,rows=n,cols=n)
+              for i,kind in enumerate(engine.VIA["cuts"]) for y,n in ((0,1),(2000,8))]
         cell=dict(self.inv,placements=[],paths=[],labels=[],vias=vias)
         with tempfile.TemporaryDirectory() as tmp:
             result=engine.run(Path(tmp),cell,"drc","array",self.lib)
@@ -55,14 +55,16 @@ class Vias(unittest.TestCase):
         # Move the crossover outside the devices so even a poly bridge has clearance.
         cell["paths"][4:]=[
             dict(layer="metal1",width=40,points=[[220,200],[220,300],[350,300]]),
-            dict(layer=layer,width=34,points=[[350,300],[350,510]]),
+            dict(layer=layer,width=engine.VIA["widths"][layer],points=[[350,300],[350,510]]),
             dict(layer="metal1",width=40,points=[[350,510],[220,510],[220,650]])]
         cell["labels"][1]=["OUT","metal1",290,510]
         cell["vias"]=[dict(type=k,x=350,y=y,rows=1,cols=1) for y in (300,510) for k in cuts]
         return cell
 
     def test_via_lvs_and_gds(self):
-        for layer,cuts in (("metal2",["via1"]),("locali",["viali"]),("poly",["viali","polycont"])):
+        for layer,cuts in (("locali",["viali"]),("poly",["viali","polycont"]),
+                           ("metal2",["via1"]),("metal3",["via1","via2"]),
+                           ("metal4",["via1","via2","via3"]),("metal5",["via1","via2","via3","via4"])):
             cell=self.routed(layer,cuts)
             with self.subTest(layer=layer),tempfile.TemporaryDirectory() as tmp,tempfile.TemporaryDirectory() as fresh:
                 result=engine.run(Path(tmp),cell,"lvs","bridge",self.lib)
@@ -74,9 +76,20 @@ class Vias(unittest.TestCase):
                 self.assertTrue(lvs["match"],lvs)
 
     def test_missing_via_is_open(self):
-        cell=self.routed("metal2",["via1"])
-        cell["vias"].pop()
-        with tempfile.TemporaryDirectory() as tmp:
-            result=engine.run(Path(tmp),cell,"lvs","bridge",self.lib)
-            self.assertEqual(result["drc"]["count"],0)
-            self.assertFalse(result["lvs"]["match"])
+        cuts=["via1","via2","via3","via4"]
+        for i,cut in enumerate(cuts):
+            with self.subTest(missing=cut),tempfile.TemporaryDirectory() as tmp:
+                cell=self.routed("metal5",cuts)
+                del cell["vias"][i]
+                result=engine.run(Path(tmp),cell,"lvs","bridge",self.lib)
+                self.assertEqual(result["drc"]["count"],0,result["drc"])
+                self.assertFalse(result["lvs"]["match"])
+
+    def test_upper_metal_widths(self):
+        for layer in ("metal3","metal4","metal5"):
+            for delta in (0,-1):
+                with self.subTest(layer=layer,delta=delta),tempfile.TemporaryDirectory() as tmp:
+                    path=dict(layer=layer,width=engine.VIA["minWidths"][layer]+delta,points=[[0,0],[500,0]])
+                    cell=dict(self.inv,placements=[],paths=[path],labels=[])
+                    result=engine.run(Path(tmp),cell,"drc","width",self.lib)
+                    self.assertEqual(result["drc"]["count"]==0,delta==0,result["drc"])

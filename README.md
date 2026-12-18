@@ -20,16 +20,16 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 
 학생 PC에 별도 Ubuntu 배포판을 설치할 필요가 없습니다. 기본 WSL 2 방식에는 [Windows의 WSL 2와 하드웨어 가상화](https://docs.docker.com/desktop/setup/install/windows-install/)가 필요합니다. [Docker의 WSL 안내](https://docs.docker.com/desktop/features/wsl/)를 참고하세요.
 
-0.3.0에서는 레이아웃에서 **O**로 비아를 놓고 **P**로 배선하다가 레이어를 바꿀 수 있습니다. 마지막으로 클릭한 지점에 자동으로 비아가 생깁니다. [Via와 다층 배선 실습](studio/README.md#via와-다층-배선)을 참고하세요.
+0.4.0에서는 레이아웃에서 **metal1~metal5**로 배선할 수 있습니다. **O**로 비아를 놓거나 **P**로 배선 중 전환점을 클릭하고 레이어를 고릅니다. metal1에서 metal5로 바로 전환하면 via1~via4가 같은 위치에 생깁니다. **PgUp/PgDn**으로 한 층씩 이동할 수 있습니다. [Via와 다층 배선 실습](studio/README.md#via와-다층-배선)을 참고하세요.
 
-업데이트할 때는 셀을 저장하고 **설계 셀 내보내기**로 백업합니다. 기존 버전을 종료한 뒤 새 ZIP을 다른 폴더에 풀어 시작합니다. 같은 Docker 환경의 기존 볼륨을 이어서 사용합니다. 새 Via 객체가 있는 셀은 0.3.0 이상에서 여세요. Windows에서 `Start_Design_Environment.bat --no-browser`를 실행하면 브라우저를 열지 않고 준비 상태를 확인할 수 있습니다.
+업데이트할 때는 셀을 저장하고 **설계 셀 내보내기**로 백업합니다. 기존 버전을 종료한 뒤 새 ZIP을 다른 폴더에 풀어 시작합니다. 같은 Docker 환경의 기존 볼륨을 이어서 사용합니다. metal3~metal5 또는 via2~via4가 있는 셀은 0.4.0 이상에서 여세요. Windows에서 `Start_Design_Environment.bat --no-browser`를 실행하면 브라우저를 열지 않고 준비 상태를 확인할 수 있습니다.
 
 ### 강사용 이미지와 오프라인 ZIP 만들기
 
 저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
 
 ```sh
-python3 docker/package.py ../Hongik-IC-Lab-0.3.0-windows-amd64.zip
+python3 docker/package.py ../Hongik-IC-Lab-0.4.0-windows-amd64.zip
 ```
 
 - 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.

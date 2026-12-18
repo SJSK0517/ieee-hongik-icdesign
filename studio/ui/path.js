@@ -1,6 +1,6 @@
-import {viaStack,newVias} from './via.js';
+import {viaStack,newVias,defaultWidths} from './via.js';
 // Layout paths are open Manhattan polylines. One grid unit is 0.01 µm.
-export const pathLayers=['metal1','metal2','locali','poly'];
+export const pathLayers=Object.keys(defaultWidths);
 const same=([x,y],[u,v])=>x===u&&y===v;
 
 export function extendPath(points,end,reverse=false){

@@ -17,10 +17,11 @@ TECH = PDK / "libs.tech"
 MAGIC = os.environ.get('MAGIC_BIN',str(Path.home() / 'ieee-tools/bin/magic'))
 ENV = dict(os.environ, PDK_ROOT=str(ROOT), PDK="sky130A", PDKPATH=str(PDK),
            MAGIC_RCFILE=str(TECH / "magic/sky130A.magicrc"), LC_ALL="C.UTF-8")
-LAYERS = "nwell psubdiff nsubdiff ndiff pdiff poly locali metal1 metal2 psubdiffcont nsubdiffcont polycont ndiffc pdiffc viali via1".split()
-PATH_LAYERS = ("locali","metal1","metal2","poly")
 # Same Magic paint dimensions (0.01 µm units) for the canvas and export.
 VIA=json.loads((BASE/"ui"/"via.json").read_text())
+PATH_LAYERS=tuple(VIA["layers"])
+LAYERS=["nwell","psubdiff","nsubdiff","ndiff","pdiff",*PATH_LAYERS,
+        "psubdiffcont","nsubdiffcont","polycont","ndiffc","pdiffc",*VIA["cuts"][1:]]
 PIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 PIN_ROLES = {"pulse","clock","clock_b","high","low","probe","out","io","power","ground"}
 
@@ -50,13 +51,14 @@ def path_rects(path):
 def via_rects(via):
     """Paint both landing pads and one cut per array site, centred on x,y."""
     i=VIA["cuts"].index(via["type"])
-    pitch=VIA["pitch"]
+    geometry=VIA["geometry"][via["type"]]
+    pitch=geometry["pitch"]
     x,y=via["x"],via["y"]
     dx,dy=(via["cols"]-1)*pitch//2,(via["rows"]-1)*pitch//2
-    for j in (i,i+1):
-        half=VIA["pads"][j]//2
+    for j,size in enumerate(geometry["pads"],start=i):
+        half=size//2
         yield [VIA["layers"][j],x-dx-half,y-dy-half,x+dx+half,y+dy+half]
-    h=VIA["sizes"][i]//2
+    h=geometry["paint"]//2
     for cy in range(y-dy,y+dy+1,pitch):
         for cx in range(x-dx,x+dx+1,pitch):
             yield [via["type"],cx-h,cy-h,cx+h,cy+h]

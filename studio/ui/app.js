@@ -1,5 +1,6 @@
 import {pathLayers,pathLength,PathDraft,checkPath} from './path.js';
-import {viaTypes,viaLayers,viaMasks,viaStack,viaBounds,defaultVia,maxSide,newVias} from './via.js';
+import {viaTypes,viaLayers,viaMasks,viaStack,viaBounds,defaultVia,maxSide,newVias,
+ adjacentLayer,defaultWidths,minWidths} from './via.js';
 import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} from './mos.js';
 import {LayerFilter,frameLayer,matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
@@ -15,7 +16,7 @@ const description={
  dff:'마스터는 CLK가 낮을 때 열리고 슬레이브는 높을 때 열립니다. 첫 상승 에지부터 Q를 확인하세요.'
 };
 const engines={sim:'ngspice',drc:'Magic',lvs:'Netgen'};
-const hints={path:'클릭 후 레이어 전환 시 자동 Via · Space 꺾기 · Enter 완료 · Backspace 한 단계 취소',
+const hints={path:'클릭 후 PgUp/PgDn 층 전환 · 자동 Via · Space 꺾기 · Enter 완료 · Backspace 취소',
  via:'클릭으로 Via 연속 배치 · Alt 그리드만 사용 · Esc 종료',
  ruler:'Shift 수평·수직 · Alt 그리드 · Delete 최근 삭제 · Shift+K 전체 지우기 · Esc 종료',
  instance:'셀 선택 후 클릭으로 배치 · Esc 취소',select:'Shift 다중 선택 · 빈 곳 드래그 영역 선택 · C 복사 · S 늘이기',
@@ -24,7 +25,7 @@ const hints={path:'클릭 후 레이어 전환 시 자동 Via · Space 꺾기 ·
  wire:'시작점과 끝점 클릭 · Space 꺾기 · Esc 종료',rect:'드래그로 사각형 그리기 · 0.01 µm 단위',pin:'원하는 위치를 클릭해 핀 추가',
  label:'선택한 레이어 위를 클릭해 포트 추가',wave:'휠 확대 · 클릭 기준선 고정 · 더블클릭 초기화'};
 const s={filters:new LayerFilter(Object.keys(colors)),route:new PathDraft(),via:{type:'via1',rows:1,cols:1},
- widths:{metal1:40,metal2:44,locali:30,poly:15},levels:16,orient:'R0',source:'',stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
+ widths:{...defaultWidths},levels:16,orient:'R0',source:'',stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
  set sel(value){
   const list=Array.isArray(value)?value:value?[value]:[];
   this.selection=this.view==='layout'?this.filters.filterSelection(this.cell,list):list
@@ -704,11 +705,13 @@ function viaPanel(v,editing=false){
  const swatch=layer=>'<span><i class="sw" style="background:'+colors[layer]+'"></i>'+layer+'</span>';
  const count=(k,label)=>'<label>'+label+'<input type="number" data-via="'+k+'" min="1" max="'+maxSide+
    '" step="1" required value="'+v[k]+'"></label>';
- const names={metal1:'M1',metal2:'M2',locali:'LI',poly:'Poly'};
+ const names={metal1:'M1',metal2:'M2',metal3:'M3',metal4:'M4',metal5:'M5',locali:'LI',poly:'Poly'};
  const types=viaTypes.slice().reverse().map(type=>'<option value="'+type+'" '+(type===v.type?'selected':'')+'>'+
    type+' · '+viaLayers(type).map(l=>names[l]).join(' ↔ ')+'</option>').join('');
+ const stacked=editing?viaTypes.filter(type=>s.cell.vias.some(a=>a.x===v.x&&a.y===v.y&&a.type===type)):[];
  return '<select id="viaType" data-via="type" aria-label="Via 종류">'+types+'</select>'+
   '<div class="via-stack">'+viaLayers(v.type).map(swatch).join('<b>↔</b>')+'</div>'+
+  (stacked.length>1?note(stacked.join(' · ')+'\nAlt+클릭으로 겹친 도형을 차례로 선택하세요.'):'')+
   '<div class="via-grid">'+count('rows','행')+count('cols','열')+'</div>'+
   info('외곽 크기',((right-left)/100).toFixed(2)+' × '+((top-bottom)/100).toFixed(2)+' µm')+
   (editing?field('중심 X (µm)','x',v.x/100,-200,200,.01)+field('중심 Y (µm)','y',v.y/100,-200,200,.01):
@@ -743,13 +746,14 @@ function useVia(){
 function pathPanel(path){
  const layer=path?.layer||s.layer,width=path?.width??s.widths[layer],points=path?.points||s.route.points;
  const fields='<label class="field">배선 레이어<select id="pathLayer">'+options(pathLayers,layer)+'</select></label>'+
-  '<label class="field">배선 폭 (µm)<input id="pathWidth" type="number" value="'+(width/100).toFixed(2)+'" min="0.01" max="100" step="0.01" required></label>';
+  '<label class="field">배선 폭 (µm)<input id="pathWidth" type="number" value="'+(width/100).toFixed(2)+'" min="0.01" max="100" step="0.01" required aria-describedby="pathMinimum"></label>'+
+  '<div id="pathMinimum" class="detail" data-narrow="'+(width<minWidths[layer])+'">최소 폭 '+(minWidths[layer]/100).toFixed(2)+' µm</div>';
  if(path)return fields+info('중심선 길이',(pathLength(points)/100).toFixed(2)+' µm')+info('선분',points.length-1+'개')+
   note('노란 핸들을 끌어 끝점이나 꺾이는 위치를 옮기세요.');
  return block('Path 배선',fields+
   '<div id="pathLength" class="route-state"></div>'+
   '<div class="pair route-actions"><button id="backPath" title="Backspace">한 점 취소</button><button id="finishPath" title="Enter">배선 완료</button></div>'+
-  note('전환점을 클릭한 뒤 레이어를 바꾸면 Via가 생깁니다. Enter로 전체 배선을 확정하세요.')+
+  note('전환점을 클릭하고 PgUp/PgDn으로 한 층씩 이동하거나 원하는 레이어를 고르세요. 중간 Via가 모두 생깁니다.')+
   note('같은 레이어의 포트와 꼭짓점에 붙습니다. Shift는 한 축 고정, Alt는 그리드만 사용합니다.'))
 }
 function routeStatus(points,viaCount){
@@ -785,7 +789,11 @@ function editPath(key,value){
    if(restored)s.widths[value]=restored.width;
    s.layer=value;s.preview=null;s.pathSnap=false;render()
   }
-  else{s.widths[s.layer]=value;draw()}
+  else{
+   s.widths[s.layer]=value;
+   $('pathMinimum').dataset.narrow=value<minWidths[s.layer];
+   draw()
+  }
  }else if(s.sel?.key==='paths'){
   change(c=>{
    const p=c.paths[s.sel.i];
@@ -943,7 +951,7 @@ document.addEventListener('click',async e=>{
   if(!allowDrawing(d.layer))return;
   if(s.tool==='path'){
    if(pathLayers.includes(d.layer))editPath('layer',d.layer);
-   else toast('Path에는 metal1, metal2, locali, poly를 사용하세요. Esc로 종료합니다.')
+   else toast('Path에는 metal1~metal5, locali, poly를 사용하세요. Esc로 종료합니다.')
   }else if(s.tool==='via'&&viaTypes.includes(d.layer)){
    editVia('type',d.layer)
   }else{s.layer=d.layer;if(s.tool==='label')render();else tool('rect')}
@@ -1056,6 +1064,14 @@ document.addEventListener('keydown',e=>{
  }
  const editing=['sch','layout'].includes(s.view);
  if(s.tool==='path'&&!e.altKey){
+  if(!e.ctrlKey&&!e.metaKey&&(k==='pageup'||k==='pagedown')){
+   e.preventDefault();
+   if(e.repeat)return;
+   const next=adjacentLayer(s.layer,k==='pageup'?1:-1);
+   if(next)editPath('layer',next);
+   else toast(s.layer+'에서 더 이동할 수 없습니다.');
+   return
+  }
   if(k==='enter'){e.preventDefault();finishPath();return}
   if(k===' '){e.preventDefault();if(!e.repeat){s.reverse=!s.reverse;draw()}return}
   if(k==='backspace'||(e.ctrlKey&&k==='z'&&s.route.started)){

@@ -7,7 +7,7 @@ import {
   measure,rulerPoint,rulerStep,LayerFilter,frameLayer
 } from './ui/physical.js';
 import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath,PathDraft} from './ui/path.js';
-import {viaStack,viaRects,newVias,viaSnap,viaBounds,defaultVia,checkVia} from './ui/via.js';
+import {viaStack,viaRects,newVias,viaSnap,viaBounds,defaultVia,checkVia,defaultWidths,adjacentLayer,minWidths} from './ui/via.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -293,6 +293,34 @@ test('via stacks follow the SKY130A layer order in either direction',()=>{
   assert.deepEqual(viaStack('poly','poly',[0,0]),[]);
   assert.throws(()=>viaStack('locali','nwell',[0,0]));
   assert.deepEqual(['poly','locali','metal1','metal2'].map(defaultVia),['polycont','viali','via1','via1']);
+});
+
+test('stepping through routing layers and skipping directly to M5 produce one stack per vertex',()=>{
+  const layers=['poly','locali','metal1','metal2','metal3','metal4','metal5'];
+  for(const [i,layer] of layers.entries()){
+    assert.equal(adjacentLayer(layer,1),layers[i+1]);
+    assert.equal(adjacentLayer(layer,-1),layers[i-1]);
+    assert.ok(defaultWidths[layer]>=minWidths[layer]);
+  }
+  assert.deepEqual(layers.slice(-3).map(defaultVia),['via2','via3','via4']);
+  const d=new PathDraft();
+  d.extend([0,0]);d.extend([100,0]);
+  for(let i=2;i<6;i++)d.switchLayer(layers[i],defaultWidths[layers[i]],layers[i+1]);
+  d.extend([100,400]);d.switchLayer('metal5',200,'metal1');d.extend([500,400]);
+  const {paths,vias}=d.finish({},'metal1',45);
+  assert.deepEqual(paths.map(p=>[p.layer,p.width]),[['metal1',40],['metal5',200],['metal1',45]]);
+  assert.deepEqual(vias.map(v=>v.type),['via1','via2','via3','via4','via4','via3','via2','via1']);
+  assert.deepEqual(vias.map(v=>v.y),[0,0,0,0,400,400,400,400]);
+  assert.equal(d.finish({vias},'metal1',45).vias.length,0);
+});
+
+test('Via4 arrays have larger pitch and pads than Via3, even on their shared M4 layer',()=>{
+  const v={type:'via4',x:0,y:0,rows:1,cols:2};
+  assert.deepEqual(viaRects(v),[['metal4',-150,-60,150,60],['metal5',-190,-100,190,100],
+    ['via4',-149,-59,-31,59],['via4',31,-59,149,59]]);
+  assert.deepEqual(viaBounds(v),[-190,-100,190,100]);
+  assert.deepEqual(viaRects({...v,type:'via3'})[1],['metal4',-50,-25,50,25]);
+  assert.throws(()=>checkVia({...v,x:19811}));
 });
 
 test('via arrays have centred pads, a fixed pitch and individually painted cuts',()=>{

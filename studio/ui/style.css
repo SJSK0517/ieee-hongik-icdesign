@@ -280,7 +280,10 @@ h2{margin-top:0}
 .via-grid label{gap:8px;font-size:12px;white-space:nowrap;color:#50617a}
 .via-grid input{width:100%;min-width:0;font:13px var(--mono);color:var(--ink);padding:6px}
 .via-grid input:invalid{border-color:#bd3140;background:#fff4f3}
-.route-state{margin:12px 0 9px;padding:10px;background:#152232;border-radius:6px;font:600 13px var(--mono);color:var(--mint)}
+#pathMinimum{margin:0;text-align:right}
+#pathMinimum[data-narrow="true"]{color:#b31f36;font-weight:600}
+#pathMinimum[data-narrow="true"]::before{content:'폭 부족 · '}
+.route-state{margin:9px 0;padding:10px;background:#152232;border-radius:6px;font:600 13px var(--mono);color:var(--mint)}
 .route-actions{margin-bottom:10px}
 .route-actions button{text-align:center}
 #finishPath{background:#11685d;color:white;border-color:#11685d}
