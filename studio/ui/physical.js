@@ -1,4 +1,38 @@
 import {variant,partner} from './mos.js';
+// Display filters belong to the editor, never to the cell or its undo history.
+// An instance frame is picked as a unit. Its masks and ports keep their own layers.
+export const frameLayer='@frames';
+export function itemLayer(key,item){
+  if(key==='rects')return item[0];
+  if(key==='labels')return item[1];
+  if(key==='paths')return item.layer;
+  if(key==='placements')return frameLayer
+}
+export class LayerFilter {
+  constructor(names){
+    this.names=[...names,frameLayer];
+    this.hidden=new Set();
+    this.unselectable=new Set()
+  }
+  visible(name){return !this.hidden.has(name)}
+  selectable(name){return this.visible(name)&&!this.unselectable.has(name)}
+  setEnabled(field,name,checked){
+    const group=this[field];
+    for(const key of name?[name]:this.names){
+      if(checked)group.delete(key);else group.add(key)
+    }
+  }
+  isolate(name){
+    this.setEnabled('hidden',null,false);
+    this.hidden.delete(name)
+  }
+  reset(){
+    this.hidden.clear();this.unselectable.clear()
+  }
+  filterSelection(c,list){
+    return list.filter(({key,i})=>this.selectable(itemLayer(key,c[key][i])))
+  }
+}
 // Layout coordinates are integer units of 0.01 µm, with Y pointing upwards.
 // Match the transform stored by Magic in each "use" record.
 export const matrices={

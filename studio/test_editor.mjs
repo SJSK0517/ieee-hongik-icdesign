@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {mosKey,mosParams,validParams,totalWidth,variant} from './ui/mos.js';
 import {
   retuneMOS,atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced,
-  measure,rulerPoint,rulerStep
+  measure,rulerPoint,rulerStep,LayerFilter,frameLayer
 } from './ui/physical.js';
 import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath} from './ui/path.js';
 import {nets,mosCount} from './ui/symbols.js';
@@ -375,4 +375,44 @@ test('cell management counts both schematic and layout users exactly once',()=>{
   const l={a:{placements:[]},b:{placements:[{cell:'inv'}]},c:{placements:[{cell:'inv'}]}};
   assert.deepEqual(cellUsers('inv',s,l),['a','b','c']);
   assert.deepEqual(cellUsers('tg',s,l),[])
+});
+
+test('hiding masks preserves independent selection flags and leaves the design intact',()=>{
+  const filters=new LayerFilter(['metal1','poly']);
+  const c={rects:[['metal1',0,0,10,10],['poly',0,0,10,10]],
+    labels:[['IN','metal1',5,5]],paths:[{layer:'metal1',width:10,points:[[5,5],[15,5]]}]};
+  const saved=JSON.stringify(c),under=ref('rects',1);
+  const group=[ref('rects',0),ref('labels',0),ref('paths',0),under];
+  assert.deepEqual(filters.filterSelection(c,group),group);
+  filters.setEnabled('unselectable','metal1',false);
+  assert.equal(filters.visible('metal1'),true);
+  assert.deepEqual(filters.filterSelection(c,group),[under]);
+  filters.setEnabled('hidden','metal1',false);
+  filters.setEnabled('hidden','metal1',true);
+  assert.equal(filters.selectable('metal1'),false);
+  filters.setEnabled('unselectable','metal1',true);
+  filters.setEnabled('hidden','poly',false);
+  assert.deepEqual(filters.filterSelection(c,group),group.slice(0,3));
+  assert.equal(JSON.stringify(c),saved)
+});
+
+test('all, isolate and reset work for both nested masks and instance frames',()=>{
+  const filters=new LayerFilter(['metal1','poly']);
+  const child={cell:'gate',x:5,y:5};
+  const lib={gate:{rects:[['metal1',1,1,10,10],['poly',0,0,20,20]]}};
+  const c={placements:[child]},all=[ref('placements',0)];
+  filters.setEnabled('unselectable',null,false);
+  assert.deepEqual(filters.filterSelection(c,all),[]);
+  assert.equal(filters.visible(frameLayer),true);
+  filters.setEnabled('unselectable',frameLayer,true);
+  assert.deepEqual(filters.filterSelection(c,all),all);
+  filters.isolate('metal1');
+  assert.deepEqual(filters.filterSelection(c,all),[]);
+  assert.deepEqual(shapesOf(child,lib).rects.filter(([k])=>filters.visible(k)),[['metal1',6,6,15,15]]);
+  assert.equal(filters.selectable('metal1'),false);
+  filters.setEnabled('hidden',null,false);
+  assert.equal(filters.names.some(k=>filters.visible(k)),false);
+  filters.reset();
+  assert.ok(filters.names.every(k=>filters.selectable(k)));
+  assert.deepEqual(filters.filterSelection(c,all),all)
 });

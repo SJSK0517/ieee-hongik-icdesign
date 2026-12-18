@@ -1,6 +1,6 @@
 import {pathLayers,pathLength,compactPath,checkPath} from './path.js';
 import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} from './mos.js';
-import {matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
+import {LayerFilter,frameLayer,matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
 import {cellUsers,cellNameError,suggestCellName,cellDraft,instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
 import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
@@ -21,8 +21,11 @@ const hints={path:'클릭으로 경유점 추가 · Space 꺾기 · 더블클릭
  stretch:'변·모서리 또는 배선 끝을 드래그 · 소자와 핀은 배선과 함께 이동',pan:'드래그 이동 · 휠 확대',
  wire:'시작점과 끝점 클릭 · Space 꺾기 · Esc 종료',rect:'드래그로 사각형 그리기 · 0.01 µm 단위',pin:'원하는 위치를 클릭해 핀 추가',
  label:'선택한 레이어 위를 클릭해 포트 추가',wave:'휠 확대 · 클릭 기준선 고정 · 더블클릭 초기화'};
-const s={route:[],widths:{metal1:40,metal2:44,locali:30,poly:15},levels:16,orient:'R0',source:'',stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
- set sel(value){this.selection=Array.isArray(value)?value:value?[value]:[]},step:0.01,log:'',files:[],results:{}};
+const s={filters:new LayerFilter(Object.keys(colors)),route:[],widths:{metal1:40,metal2:44,locali:30,poly:15},levels:16,orient:'R0',source:'',stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
+ set sel(value){
+  const list=Array.isArray(value)?value:value?[value]:[];
+  this.selection=this.view==='layout'?this.filters.filterSelection(this.cell,list):list
+ },step:0.01,log:'',files:[],results:{}};
 let notice,reportId=0;
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(notice);notice=setTimeout(()=>$('toast').hidden=true,4000)}
 function dirty(){return s.saved!==JSON.stringify(s.cell)}
@@ -202,6 +205,7 @@ function masters(){
  return s.cells.filter(name=>isLayout()?canUse(s.layouts,s.name,name):canPlace(s.symbols,s.name,name))
 }
 function descend(i){
+ if(isLayout()&&!filters.selectable(frameLayer)){toast('인스턴스 경계의 표시와 선택을 켜세요.');return}
  const item=s.cell[uses()][i];
  if(basicMOS(item.cell)){
   selected({key:uses(),i});$('inspector').scrollTop=0;
@@ -215,6 +219,7 @@ function ascend(index){
  openCell(s.stack[i].name,s.stack[i].view,s.stack.slice(0,i))
 }
 async function place(x,y){
+ if(isLayout()&&!allowDrawing(frameLayer))return;
  if(!s.master||!masters().includes(s.master)){toast('오른쪽에서 배치할 셀을 고르세요.');return}
  if(s.mosDraft){
   const root=$('mosEditor');
@@ -343,6 +348,7 @@ function showMOS(){
  if($('mosError').textContent){toast('먼저 MOS 치수를 확인하세요.');return}
  view('layout');
  if(placement){
+  if(!filters.selectable(frameLayer))toast('인스턴스 경계의 표시와 선택을 켜세요.');
   selected({key:'placements',i:s.cell.placements.indexOf(placement)});
   focusBox(bounds(placement,s.layouts))
  }else{
@@ -578,6 +584,59 @@ function library(){
 }
 const btn=(k,t,on)=>'<button data-tool="'+k+'" class="'+(on?'on':'')+'">'+t+'</button>';
 const options=(list,chosen)=>list.map(k=>'<option '+(chosen===k?'selected':'')+'>'+k+'</option>').join('');
+// Keep these controls mounted so changing a selection cannot move the layer list.
+const filters=s.filters;
+const layerRows=$('layerRows');
+layerRows.innerHTML=filters.names.map(name=>{
+ const frame=name===frameLayer,title=frame?'인스턴스 경계':name;
+ const control=(field,label)=>'<label title="'+title+' '+label+'"><input type="checkbox" data-filter="'+field+
+   '" data-mask="'+name+'" aria-label="'+title+' '+label+'"></label>';
+ const swatch='<i class="sw" style="background:'+(frame?'transparent':colors[name])+'"></i>';
+ const layer=frame?'<span class="frames" title="하위 셀의 경계와 이름을 표시하고 인스턴스 전체를 선택합니다.">'+swatch+title+'</span>':
+  '<button class="layer" data-layer="'+name+'" title="'+name+' 작업 레이어로 지정">'+swatch+title+'</button>';
+ return '<div class="layer-row">'+layer+control('hidden','표시')+control('unselectable','선택 허용')+'</div>'
+}).join('');
+function layerPanel(){
+ $('layers').hidden=!isLayout();
+ if(!isLayout())return;
+ for(const btn of layerRows.querySelectorAll('[data-layer]')){
+  const active=s.layer===btn.dataset.layer;
+  btn.classList.toggle('on',active);
+  btn.setAttribute('aria-pressed',String(active))
+ }
+ for(const box of $('layerTable').querySelectorAll('[data-filter]')){
+  const {filter,mask}=box.dataset,off=filters[filter];
+  box.checked=mask?!off.has(mask):!off.size;
+  box.indeterminate=!mask&&off.size>0&&off.size<filters.names.length;
+  if(mask&&filter==='hidden')box.closest('.layer-row').classList.toggle('is-hidden',!box.checked)
+ }
+}
+function applyFilters(){
+ s.drag=s.preview=null;
+ const n=s.selection.length;
+ s.sel=s.selection;
+ if(n!==s.selection.length){inspector();$('inspector').scrollTop=0}
+ layerPanel();toolbar();draw()
+}
+$('layerTable').addEventListener('change',e=>{
+ const {filter,mask}=e.target.dataset;
+ if(!filter)return;
+ filters.setEnabled(filter,mask,e.target.checked);
+ applyFilters()
+});
+$('isolateLayer').onclick=()=>{filters.isolate(s.layer);applyFilters()};
+$('resetLayers').onclick=()=>{filters.reset();applyFilters()};
+$('foldLayers').onclick=()=>{
+ const el=$('foldLayers'),table=$('layerTable');
+ table.hidden=!table.hidden;
+ el.setAttribute('aria-expanded',String(!table.hidden));
+ el.setAttribute('aria-label',table.hidden?'레이어 펼치기':'레이어 접기');
+};
+function allowDrawing(name){
+ if(filters.visible(name))return true;
+ toast((name===frameLayer?'인스턴스 경계':name)+'의 표시 체크박스를 먼저 켜세요.');
+ return false
+}
 function toolbar(){
  document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on',s.view===b.dataset.view));
  const layout=s.view==='layout',wave=s.view==='wave',report=s.view==='report';
@@ -612,7 +671,7 @@ function toolbar(){
     t+='<select aria-label="계층 표시" id="levels">'+[[16,'전체 계층'],[1,'한 단계'],[0,'경계만']].map(([i,name])=>'<option value="'+i+'" '+(i===s.levels?'selected':'')+'>'+name+'</option>').join('')+'</select>';
     if(s.tool==='select')$('hint').textContent='P 배선 · I 배치 · Q MOS 속성 · R 회전 · 더블클릭 하위 셀 · Shift+E 상위 셀'
    }
-   t+='<i class="sw" style="background:'+colors[s.layer]+'"></i><b>'+s.layer+'</b>'
+   t+='<i class="sw" style="background:'+colors[s.layer]+'"></i><b>'+s.layer+(filters.visible(s.layer)?'':' · 숨김')+'</b>'
   }
  }
  $('tools').innerHTML=t
@@ -650,6 +709,7 @@ function backPath(){
  s.route.pop();s.preview=null;draw()
 }
 function finishPath(){
+ if(!allowDrawing(s.layer))return;
  const points=compactPath(s.route);
  if(points.length<2){toast('시작점과 끝점을 클릭하세요.');return}
  const path={layer:s.layer,width:s.widths[s.layer],points};
@@ -658,6 +718,7 @@ function finishPath(){
  change(c=>{c.paths??=[];c.paths.push(path)},{key:'paths',i:s.cell.paths?.length||0})
 }
 function editPath(key,value){
+ if(key==='layer'&&!allowDrawing(value)){inspector();return}
  if(s.tool==='path'){
   if(key==='layer'){s.layer=value;s.preview=null;render()}
   else{s.widths[s.layer]=value;draw()}
@@ -748,7 +809,6 @@ function inspector(){
   else if(!['ruler','path'].includes(s.tool))h+=block(s.sel?.key==='paths'?'Path 속성':s.sel?.key==='placements'?'인스턴스 속성':'레이아웃 속성',properties())+
    (!s.selection.length&&s.tool==='select'?layoutChildren():'');
   if(r.drc?.count&&s.tool!=='instance')h+=block('DRC · '+r.drc.count+'건',r.drc.issues.map((i,j)=>'<button class="issue" data-issue="'+j+'">'+esc(i.reason)+'</button>').join('')||note('magic.log 확인'));
-  if(s.tool!=='instance')h+=block('레이어','<div class="pair">'+Object.entries(colors).map(([k,v])=>'<button class="layer '+(k===s.layer?'on':'')+'" data-layer="'+k+'" title="'+k+'"><i class="sw" style="background:'+v+'"></i>'+k+'</button>').join('')+'</div>');
  }
  if(s.view==='report'){
   h+=block('검증 결과',Object.keys(titles).map(k=>info(titles[k],badge(k)[0])+note(r[k]?.error||r[k]?.detail||'')).join(''));
@@ -772,7 +832,7 @@ function render(){
  if(!s.cell)return;
  const hash='#'+s.name+(['symbol','wave','layout'].includes(s.view)?'/'+s.view:'');
  if(location.hash!==hash)history.replaceState(null,'',hash);
- updateSymbol();library();toolbar();inspector();summary();draw()
+ updateSymbol();library();toolbar();inspector();layerPanel();summary();draw()
 }
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el||s.busy)return;
@@ -812,6 +872,7 @@ document.addEventListener('click',async e=>{
  if(el.id==='finishPath')finishPath();
  if(el.id==='backPath')backPath();
  if(d.layer){
+  if(!allowDrawing(d.layer))return;
   if(s.tool==='path'){
    if(pathLayers.includes(d.layer))editPath('layer',d.layer);
    else toast('Path에는 metal1, metal2, locali, poly를 사용하세요. Esc로 종료합니다.')
@@ -909,7 +970,8 @@ document.addEventListener('keydown',e=>{
  if(s.busy||!s.cell||$('modal').open)return;
  const k=/^Key[A-Z]$/.test(e.code)?e.code.slice(3).toLowerCase():e.key.toLowerCase();
  if(e.ctrlKey&&['s','enter'].includes(k)){e.preventDefault();e.target.blur();k==='s'?wait(save):run('all');return}
- if(['INPUT','SELECT'].includes(e.target.tagName)){
+ if(e.target.dataset.filter&&k===' ')return;
+ if(!e.target.dataset.filter&&['INPUT','SELECT'].includes(e.target.tagName)){
   if(k==='enter'||k==='escape'){
    e.preventDefault();
    if(k==='escape'&&e.target.id==='rename')e.target.value=s.cell[s.sel.key][s.sel.i][0];
@@ -953,7 +1015,7 @@ document.addEventListener('keydown',e=>{
  if(k==='escape'){s.sel=null;tool('select')}if(k==='delete')remove();if(k==='f')fit();
  if(k===' '&&s.tool==='wire'){e.preventDefault();s.reverse=!s.reverse;draw()}
 });
-setup(s,{change,routeStatus,finishPath,addRuler,readRuler,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
+setup(s,{change,allowDrawing,routeStatus,finishPath,addRuler,readRuler,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
 function fromLink(){
  const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|symbol|layout))?$/);
  openCell(entry?.[1]||'inv',entry?.[2])

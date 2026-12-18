@@ -1,7 +1,5 @@
-.layer{font-size:clamp(10px,0.78vw,12px);padding-inline:4px;gap:4px}
 .detail{word-break:keep-all}
 #inspector .pair{grid-template-columns:repeat(2,minmax(0,1fr))}
-@media(max-width:1200px){#inspector .pair .layer{font-size:10px;gap:2px;padding-inline:2px}}
 *{box-sizing:border-box}
 :root{--ink:#233246;--line:#dfe4ec;--muted:#68778b;--blue:#1261cd;--dark:#101a27;--mono:Consolas,'Courier New',monospace;--mint:#59e4c7}
 body{margin:0;font:14px/1.5 "Segoe UI","Malgun Gothic",sans-serif;letter-spacing:-.2px;color:var(--ink);background:white;min-width:720px}
@@ -73,7 +71,47 @@ nav .on{color:var(--blue);border-color:var(--blue)}
 #summary b{font:600 14px var(--mono);overflow:hidden;text-overflow:ellipsis}
 #summary .pass{color:#07836a}
 #summary .fail{color:#c23349}
-#inspector{border-left:1px solid var(--line)}
+/* Keep the layer list in place when the property panel changes height. */
+#sidebar{border-left:1px solid var(--line);overflow:hidden}
+#inspector{flex:1 1 auto;overflow:auto;min-height:0}
+#layers{display:flex;flex-direction:column;max-height:68%;flex:none;border-top:1px solid #ccd7e4}
+#layers h3{margin:0;padding:8px 10px;gap:4px}
+#layers h3 button{font-size:11px;padding:3px 7px;color:#405772}
+#layers #foldLayers{width:24px;height:24px;display:grid;place-items:center;padding:0}
+#foldLayers:before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+#foldLayers[aria-expanded="false"]:before{transform:translateY(2px) rotate(225deg)}
+#layerTable{overflow:auto;overscroll-behavior:contain;min-height:0;scroll-padding-top:29px}
+.layer-row{display:grid;grid-template-columns:minmax(0,1fr) 48px 48px;align-items:stretch;padding:0 7px;min-height:25px}
+.layer-row label{display:flex;justify-content:center;align-items:center;gap:3px;cursor:pointer;border-radius:4px}
+.layer-row label:hover{background:#e5eefc}
+.layer-row input{accent-color:var(--blue);margin:0;width:14px;height:14px;cursor:pointer}
+.layer-row input[data-filter="unselectable"]{accent-color:#147e71}
+.layer-head{position:sticky;top:0;background:#edf2f8;color:#435673;min-height:29px;font-size:11px;font-weight:600;border-block:1px solid var(--line)}
+.layer-head b{align-self:center;padding-left:6px}
+#layerRows .layer-row:nth-child(even){background:#f8fafc}
+.layer,.frames{display:flex;align-items:center;gap:7px;border:1px solid transparent;padding:2px 6px;line-height:1;background:transparent;font:12px var(--mono)}
+.layer-row .sw{width:13px;height:13px;box-shadow:inset 0 0 0 1px #1f38573d}
+.frames{font:12px "Malgun Gothic",sans-serif}
+.frames .sw{box-shadow:none;border:1px dashed #078275}
+.layer.on,.layer.on:hover{background:#e4efff;color:var(--blue);border-color:#8bb6ed;font-weight:bold}
+.layer-row.is-hidden :is(.layer,.frames){color:#78879a}
+.layer-row.is-hidden .sw{opacity:.25}
+.layer-row.is-hidden .layer.on{border-style:dashed}
+#layerRows .layer-row:last-child{border-top:1px solid var(--line)}
+@media(max-height:810px){
+ #layerRows .layer-row{min-height:22px}
+ .layer-head{min-height:27px}
+}
+@media(max-width:1200px){
+ .layer-row{grid-template-columns:minmax(0,1fr) 42px 42px;padding:0 4px}
+ .layer,.frames{padding-inline:3px;gap:4px;font-size:11px}
+ #layers h3{padding:6px}
+}
+@media(max-width:960px){
+ .layer-row{grid-template-columns:minmax(0,1fr) 38px 38px}
+ .layer-row label{gap:2px}
+ #layers h3 button{padding-inline:4px}
+}
 section.block{padding:16px;border-bottom:1px solid var(--line)}
 h3{margin:0 0 12px;font-size:14px;display:flex;align-items:center;gap:7px}
 p{margin:8px 0;line-height:1.7}
@@ -84,9 +122,7 @@ p{margin:8px 0;line-height:1.7}
 .full{width:100%;margin-top:8px;color:var(--blue)}
 .danger{color:#c5374f}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.pair button,.layer,.issue{padding:6px;font-size:12px;text-align:left}
-.layer{display:flex;align-items:center;gap:6px;overflow:hidden;border:1px solid #e4e9ef;font:12px var(--mono)}
-.layer.on{border-color:var(--blue);color:var(--blue);background:#edf5ff}
+.pair button,.issue{padding:6px;font-size:12px;text-align:left}
 i.sw{width:11px;height:11px;border-radius:2px;display:inline-block;flex-shrink:0}
 .issue{white-space:normal;width:100%;margin-top:6px;color:#bf2942}
 #report{position:absolute;inset:0;overflow:auto;background:var(--dark)}
@@ -156,7 +192,6 @@ h2{margin-top:0}
  #summary button{padding:9px 6px;white-space:normal}
  #summary span{font-size:11px}
  #summary b{font-size:11px}
- #inspector .pair .layer{font-size:10px;letter-spacing:-.5px}
  #inspector .field select[data-role],#pinRole{font-size:11px}
  #readout{gap:3px;padding-inline:5px}
  #readout span{font-size:11px}

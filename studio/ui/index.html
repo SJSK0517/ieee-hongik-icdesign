@@ -47,7 +47,24 @@
   <div id="readout"><span id="hint"></span><div class="space"></div><span id="pos"></span></div>
   <div id="summary"></div>
  </section>
- <aside id="inspector"></aside>
+ <aside id="sidebar">
+  <div id="inspector"></div>
+  <section id="layers" hidden aria-label="레이어 설정">
+   <h3>레이어<span class="space"></span>
+    <button id="isolateLayer" title="현재 작업 레이어만 표시">현재만</button>
+    <button id="resetLayers" title="모든 레이어 표시 및 선택 허용">초기화</button>
+    <button id="foldLayers" aria-expanded="true" aria-controls="layerTable" aria-label="레이어 접기"></button>
+   </h3>
+   <div id="layerTable">
+    <div class="layer-row layer-head">
+     <b>전체</b>
+     <label title="전체 표시 또는 숨기기"><input type="checkbox" data-filter="hidden" aria-label="전체 표시">표시</label>
+     <label title="전체 선택 허용 또는 해제"><input type="checkbox" data-filter="unselectable" aria-label="전체 선택 허용">선택</label>
+    </div>
+    <div id="layerRows"></div>
+   </div>
+  </section>
+ </aside>
 </main>
 <dialog id="cellDialog" aria-labelledby="cellTitle" aria-describedby="cellDescription">
  <form id="cellForm" novalidate>
@@ -72,6 +89,7 @@
 <p><b>회로도</b>에서 MOS와 핀을 놓고 배선 시작점과 끝점을 클릭하세요. 꺾이는 위치는 Space로 바꿉니다. 배선 끝이 다른 배선에 닿으면 접속됩니다. 핀 이름은 선택 후 오른쪽에서 바꾸세요. 테스트벤치에서 각 핀의 역할을 지정합니다.</p>
 <p><b>파형</b>에서 휠로 확대하고 클릭으로 기준점을 고정하세요. 기본 해석은 DC와 과도 해석을 지원합니다. 클록이 있는 예제에서는 클럭과 데이터, 출력이 별도 파형으로 표시됩니다. 오른쪽 표에서 상승 에지를 클릭하면 해당 구간을 확대합니다.</p>
 <p><b>레이아웃</b>의 그리드 한 칸은 0.01 µm입니다. 오른쪽에서 레이어를 고른 뒤 드래그해 사각형을 그리세요. 포트는 선택 레이어 위를 클릭해 붙입니다. DRC 표시는 오른쪽 항목을 누르면 확대됩니다. 겹친 도형은 Alt+클릭으로 순환합니다.</p>
+<p><b>레이어</b>에서 이름을 눌러 그릴 레이어를 고릅니다. <b>표시</b>를 끄면 하위 셀의 같은 레이어까지 숨깁니다. <b>선택</b>을 끄면 보이는 도형을 통과해 뒤쪽을 선택할 수 있습니다. 인스턴스 경계는 별도 행에서 조절합니다. <b>현재만</b>은 작업 레이어만 표시하고 <b>초기화</b>는 모두 표시하고 선택을 허용합니다. 설정은 이 탭의 화면에만 적용되며 검증과 GDS에는 영향이 없습니다.</p>
 <p><b>Path (P)</b>에서 레이어와 폭을 지정한 다음 시작점과 경유점을 클릭합니다. Space로 꺾는 방향을 바꾸고 마지막 점을 더블클릭하거나 Enter로 완료하세요. Backspace는 한 점 취소, Esc는 전체 취소입니다. 완성한 배선을 선택해 폭을 바꾸고 노란 핸들로 모양을 조절합니다.</p>
 <p><b>Ruler (K)</b>로 두 점을 클릭하거나 드래그해 거리를 잽니다. Shift는 수평·수직으로 고정하고 Alt는 도형 경계에 붙지 않고 0.01 µm 격자만 사용합니다. Esc로 측정을 종료하고 Shift+K로 현재 셀의 측정선을 모두 지웁니다. 측정선은 이 탭에서만 보이며 새로고침하면 사라집니다.</p>
 <p><b>MOS 인스턴스 (I)</b>에서 NMOS·PMOS를 선택하고 핑거당 W, L, 핑거 수를 입력하세요. 총 폭은 W × nf입니다. 배치 후에는 선택하고 Q를 누르거나 더블클릭하세요. 회로도에서 <b>레이아웃에 배치</b>를 누르면 같은 치수로 가져옵니다. 크기를 바꾼 뒤에는 D·G·S·B 단자와 상위 배선을 확인하세요.</p>

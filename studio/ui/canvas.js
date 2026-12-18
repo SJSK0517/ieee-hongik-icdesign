@@ -1,6 +1,6 @@
 import {mosLabel} from './mos.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
-import {atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
+import {frameLayer,itemLayer,atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
 import {shift,handles,resize,roleOf,moveItems,paste,splitWires,instancePins,canPlace} from './edit.js';
 // World coordinates: Xschem units (Y down) and Magic lambda (Y up).
@@ -163,6 +163,7 @@ function circuit(){
 }
 const order=Object.keys(colors);
 function painted([layer,x,y,u,v],selected=false,child=false){
+ if(!s.filters.visible(layer))return '';
  const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k,col=colors[layer],cut=order.indexOf(layer)>=9;
  if(a>W||t>H||a+w<0||t+h<0)return '';
  if(s.tool==='ruler')rulerBoxes.push([x,y,u,v]);
@@ -175,13 +176,16 @@ function mask(item,i,ghost=false,rowTop=null,side=null){
  if(!s.layouts[item.cell])return '';
  const selected=ghost||chosen('placements',i),[x,y,u,v]=bounds(item,s.layouts);
  const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k;
- if(!ghost)hit('placements',i,a,t,a+w,t+h);
+ const {rects,frames}=shapesOf(item,s.layouts,s.levels);
+ const masks=rects.sort((p,q)=>order.indexOf(p[0])-order.indexOf(q[0])).map(r=>painted(r,false,true)).join('');
+ if(!s.filters.visible(frameLayer))return ghost?'':masks;
+ const pickable=!ghost&&s.filters.selectable(frameLayer);
+ if(pickable)hit('placements',i,a,t,a+w,t+h);
  if(s.tool==='ruler')rulerBoxes.push([x,y,u,v]);
  const color=selected?amber:'#7edeca';
  let b='<g opacity="'+(ghost?.6:1)+'"><title>'+item.name+' · '+item.cell+(item.params?' · '+mosLabel(item.params):'')+'</title>';
  b+=rect(a,t,w,h,'#1a3442',color,'fill-opacity="'+(s.levels?.16:.58)+'" stroke-opacity=".8" stroke-dasharray="4 3"');
- const {rects,frames}=shapesOf(item,s.layouts,s.levels);
- for(const r of rects.sort((p,q)=>order.indexOf(p[0])-order.indexOf(q[0])))b+=painted(r,false,true);
+ b+=masks;
  for(const frame of frames){
   const [l,bottom,right,top]=frame.box;
   if(s.tool==='ruler')rulerBoxes.push(frame.box);
@@ -197,13 +201,13 @@ function mask(item,i,ghost=false,rowTop=null,side=null){
  const mid=a+w/2,tw=label.length*7.2+12;
  if(side!==null&&w>18){
   const cy=t+h/2;
-  hit('placements',i,side-tw,cy-11,side,cy+11,true);
+  if(pickable)hit('placements',i,side-tw,cy-11,side,cy+11,true);
   b+=line(side,cy,a,cy,color,1,'stroke-dasharray="3 3"')+
    rect(side-tw,cy-11,tw,22,selected?'#48391c':'#133636',color,'rx="4" stroke-opacity=".65"')+
    text(side-tw/2,cy+4,label,color,12,'middle')
  }else if(w>18){
   const y=rowTop??t,top=y-31;
-  if(!ghost)hit('placements',i,mid-tw/2,top,mid+tw/2,top+21,true);
+  if(pickable)hit('placements',i,mid-tw/2,top,mid+tw/2,top+21,true);
   b+=line(a,y-6,a,y-12,color,1)+line(a+w,y-6,a+w,y-12,color,1);
   b+=line(a,y-9,a+w,y-9,color,1,'stroke-opacity=".55"');
   if(t-y>6)b+=line(mid,y-9,mid,t,color,1,'stroke-dasharray="3 4" stroke-opacity=".7"');
@@ -218,6 +222,7 @@ function maskPorts(item){
  let b='';
  const [l,,r]=bounds(item,s.layouts);
  for(const [name,layer,x,y] of portsOf(item,s.layouts)){
+  if(!s.filters.visible(layer))continue;
   const px=X(x),py=Y(y),color=colors[layer];
   b+=rect(px-3.5,py-3.5,7,7,color,white);
   if(z.k>=.24||s.levels===0){
@@ -230,14 +235,14 @@ function maskPorts(item){
 }
 function tracePath(path,i,preview=false){
  const {points,layer,width}=path;
- if(points.length<2)return '';
+ if(points.length<2||!s.filters.visible(layer))return '';
  const selected=i>=0&&chosen('paths',i);
  const boxes=pathRects(path);
- if(i>=0){
+ if(i>=0&&s.tool==='ruler')for(const box of boxes)rulerBoxes.push(box.slice(1));
+ if(i>=0&&s.filters.selectable(layer)){
   const parts=boxes.map(([,x,y,u,v])=>({x:X(x),y:Y(v),u:X(u),v:Y(y)}));
   const xs=parts.flatMap(p=>[p.x,p.u]),ys=parts.flatMap(p=>[p.y,p.v]);
   hits.push({key:'paths',i,parts,x:Math.min(...xs),y:Math.min(...ys),u:Math.max(...xs),v:Math.max(...ys)});
-  if(s.tool==='ruler')for(const box of boxes)rulerBoxes.push(box.slice(1))
  }
  const color=colors[layer],offset=width%2/2;
  const d='M'+points.map(([x,y])=>X(x+offset)+' '+Y(y+offset)).join(' L');
@@ -252,6 +257,7 @@ function tracePath(path,i,preview=false){
 function routePreview(){
  const points=s.preview&&s.route.length?extendPath(s.route,s.preview,s.reverse):s.route;
  ui.routeStatus(points);
+ if(!s.filters.visible(s.layer))return '';
  let b=tracePath({layer:s.layer,width:s.widths[s.layer],points},-1,true);
  for(const [x,y] of s.route)b+=rect(X(x)-3,Y(y)-3,6,6,amber,'#122132');
  if(s.preview&&s.pathSnap)b+=rect(X(s.preview[0])-7,Y(s.preview[1])-7,14,14,'none',teal,'stroke-width="2"');
@@ -277,7 +283,7 @@ function physical(){
  });
  c.rects.map((r,i)=>[r,i]).sort((a,b)=>order.indexOf(a[0][0])-order.indexOf(b[0][0])).forEach(([r,i])=>{
   const box=translated('rects',i,r),[,x,y,u,v]=box;
-  hit('rects',i,X(x),Y(v),X(u),Y(y));
+  if(s.filters.selectable(r[0]))hit('rects',i,X(x),Y(v),X(u),Y(y));
   b+=painted(box,chosen('rects',i))
  });
  (c.paths||[]).forEach((p,i)=>b+=tracePath(translated('paths',i,p),i));
@@ -289,11 +295,12 @@ function physical(){
   b+=mask({...draft,name:s.source||'X…'},-1,true)
  }
  c.labels.forEach((p,i)=>{
+  if(!s.filters.visible(p[1]))return;
   const [name,,x,y]=translated('labels',i,p),a=X(x),t=Y(y),col=chosen('labels',i)?amber:white;
   const w=Math.max(32,name.length*7.6+10);
   const offset=items.length?(a>W/2?1:-1)*(w/2+12):0;
   if(offset)b+=dot(a,t,2.5,col)+line(a,t,a+offset,t,col,1);
-  hit('labels',i,a+offset-w/2,t-10,a+offset+w/2,t+10);
+  if(s.filters.selectable(p[1]))hit('labels',i,a+offset-w/2,t-10,a+offset+w/2,t+10);
   b+=rect(a+offset-w/2,t-10,w,20,'#101c30',col,'rx="3"')+text(a+offset,t+4,name,col,12,'middle')
  });
  if(s.tool==='path')b+=routePreview();
@@ -530,7 +537,11 @@ function route([x,y],[u,v]){
  const [a,b]=s.reverse?[x,v]:[u,y];
  return [[x,y,a,b],[a,b,u,v]].filter(([x,y,u,v])=>x!==u||y!==v)
 }
+function hiddenCopyLayer(){
+ if(layout())return s.clip.parts.map(({key,item})=>itemLayer(key,item)).find(name=>!s.filters.visible(name))
+}
 function ghost(){
+ if(hiddenCopyLayer())return '';
  const [x,y]=s.preview,[u,v]=s.clip.anchor;
  let b='<g opacity=".76" stroke-dasharray="5 3">';
  for(const {key,item} of s.clip.parts){
@@ -581,6 +592,7 @@ function tracking(px,click){
  draw()
 }
 function snapped(screen,e){
+ if(layout()&&!s.filters.visible(s.layer))return snap(world(...screen));
  if(layout()&&s.tool==='path'){
   const raw=world(...screen),c=s.cell;
   const ports=c.labels.concat((c.placements||[]).flatMap(p=>portsOf(p,s.layouts)));
@@ -623,6 +635,7 @@ function down(e){
   s.start??=rulerTarget(screen,e);
   trackRuler(screen,e);return
  }
+ if(layout()&&['path','label','rect'].includes(s.tool)&&!ui.allowDrawing(s.layer))return;
  const p=snapped(screen,e),[x,y]=p;s.preview=p;
  if(s.tool==='instance'){ui.place(x,y);return}
  if(s.tool==='copy'){
@@ -631,6 +644,8 @@ function down(e){
   return
  }
  if(s.tool==='paste'){
+  const hidden=hiddenCopyLayer();
+  if(hidden&&!ui.allowDrawing(hidden))return;
   const [u,v]=s.clip.anchor,selection=[];
   if(u===x&&v===y){ui.toast('원본과 다른 위치를 클릭하세요.');return}
   ui.change(c=>{

@@ -1,9 +1,10 @@
-Hongik IC Lab 0.1.1 · SKY130A 실습용 시험판
+Hongik IC Lab 0.2.0 · SKY130A 실습용 시험판
 ===========================================
 
 처음 실행하기
 
 1. Windows x64 PC에서 Docker Desktop을 설치하고 실행합니다. Linux 컨테이너 모드에서 엔진이 시작될 때까지 기다리세요.
+   기본 WSL 2 방식에서는 Windows의 WSL 2와 하드웨어 가상화가 필요합니다. 별도 Ubuntu 배포판은 필요 없습니다.
    https://docs.docker.com/desktop/setup/install/windows-install/
 2. 받은 ZIP을 폴더에 모두 풀고 Start_Design_Environment.bat를 더블클릭합니다.
    첫 실행에는 hongik-ic-lab.tar를 가져오는 시간이 걸립니다. TAR 파일은 직접 풀지 마세요.
@@ -17,6 +18,8 @@ Ubuntu 배포판, Python, Git, 개별 EDA 도구를 별도로 설치할 필요�
 - 왼쪽에서 finger_inv를 선택하고 복제를 눌러 inv_lab을 만듭니다.
 - 전체 실행을 누르고 파형 탭에서 IN과 OUT을 비교합니다.
 - 레이아웃과 리포트에서 DRC 오류 0건, LVS Match를 확인합니다.
+- 레이아웃 오른쪽 레이어 목록에서 표시를 끄면 도형이 숨고, 선택만 끄면 그 뒤의 도형을 집을 수 있습니다.
+  현재만으로 작업 레이어만 보고 초기화로 전체를 복구합니다. 하위 셀이 잡히면 인스턴스 경계의 선택을 끄세요.
 - hier_dff를 실행하면 상승 에지에서 D가 Q에 저장되는지 확인할 수 있습니다.
 - 이름 변경은 상위 셀의 참조도 변경합니다. 삭제한 셀은 휴지통에서 복원합니다.
   사용 중인 셀은 먼저 상위 셀에서 해당 인스턴스를 제거해야 삭제할 수 있습니다.
