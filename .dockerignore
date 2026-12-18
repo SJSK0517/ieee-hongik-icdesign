@@ -8,6 +8,7 @@
 !studio/*.py
 !studio/ui/
 !studio/ui/*.js
+!studio/ui/via.json
 !studio/ui/*.html
 !studio/ui/*.svg
 !studio/ui/*.css

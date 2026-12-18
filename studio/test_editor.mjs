@@ -6,7 +6,8 @@ import {
   retuneMOS,atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced,
   measure,rulerPoint,rulerStep,LayerFilter,frameLayer
 } from './ui/physical.js';
-import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath} from './ui/path.js';
+import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath,PathDraft} from './ui/path.js';
+import {viaStack,viaRects,newVias,viaSnap,viaBounds,defaultVia,checkVia} from './ui/via.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -283,6 +284,87 @@ test('near-axis clicks avoid tiny jogs, Shift locks an axis and Alt preserves gr
   assert.deepEqual(pathPoint([98,27],[0,0],2,true),[98,0]);
   assert.deepEqual(pathPoint([101,51],[100,0],2,false,true),[101,51]);
   assert.deepEqual(pathPoint([102,6],[0,0],2),[102,6]);
+});
+
+test('via stacks follow the SKY130A layer order in either direction',()=>{
+  assert.deepEqual(viaStack('metal1','metal2',[9,7]),[{type:'via1',x:9,y:7,rows:1,cols:1}]);
+  assert.deepEqual(viaStack('metal2','poly',[0,0]).map(v=>v.type),['via1','viali','polycont']);
+  assert.deepEqual(viaStack('locali','metal2',[0,0]).map(v=>v.type),['viali','via1']);
+  assert.deepEqual(viaStack('poly','poly',[0,0]),[]);
+  assert.throws(()=>viaStack('locali','nwell',[0,0]));
+  assert.deepEqual(['poly','locali','metal1','metal2'].map(defaultVia),['polycont','viali','via1','via1']);
+});
+
+test('via arrays have centred pads, a fixed pitch and individually painted cuts',()=>{
+  const v={type:'via1',x:120,y:-60,cols:2,rows:1};
+  assert.deepEqual(viaRects(v),[['metal1',73,-82,167,-38],['metal2',73,-82,167,-38],
+    ['via1',81,-74,109,-46],['via1',131,-74,159,-46]]);
+  assert.deepEqual(viaBounds({...v,type:'polycont'}),[68,-87,172,-33]);
+  for(const bad of [{rows:0},{cols:9},{cols:1.1},{x:20000},{type:'metal2'}])
+    assert.throws(()=>checkVia({...v,...bad}));
+  const c={vias:[v],rects:[]};
+  assert.deepEqual(newVias(c,[v]),[]);
+  assert.deepEqual(newVias(c,[v],0),[v]);
+  assert.deepEqual(newVias(c,[{...v,cols:1}]),[]);
+  assert.deepEqual(newVias(c,[{...v,cols:1,x:95}]),[]);
+  assert.throws(()=>newVias(c,[{...v,x:170}]));
+  assert.deepEqual(newVias({rects:viaRects(v)},[v]),[]);
+});
+
+test('a multilayer route preserves per-section widths and is pending until finish',()=>{
+  const draft=new PathDraft(),cell={rects:[]};
+  draft.switchLayer('metal2',44,'metal1');
+  assert.equal(draft.legs.length,0);
+  draft.extend([0,0]);draft.extend([120,0]);
+  draft.switchLayer('metal1',40,'metal2');
+  draft.extend([120,200]);draft.switchLayer('metal2',65,'metal1');
+  draft.extend([240,200]);
+  const {vias,paths}=draft.finish(cell,'metal1',55);
+  assert.deepEqual(cell,{rects:[]});
+  assert.deepEqual(paths.map(p=>[p.layer,p.width]),[['metal1',40],['metal2',65],['metal1',55]]);
+  assert.deepEqual(vias.map(v=>[v.type,v.x,v.y]),[['via1',120,0],['via1',120,200]]);
+  assert.deepEqual(draft.finish({...cell,vias},'metal1',55).vias,[]);
+  draft.back();
+  assert.equal(draft.finish(cell,'metal1',55).paths.length,2);
+  assert.equal(draft.back().width,65);
+  assert.deepEqual(draft.last,[120,200]);
+  assert.equal(draft.vias('metal2').length,1);
+});
+
+test('a switch on the first point can be revised without empty paths or orphan vias',()=>{
+  const d=new PathDraft(),c={rects:[]};
+  d.extend([50,30]);d.switchLayer('metal1',40,'metal2');
+  assert.throws(()=>d.finish(c,'metal2',44));
+  d.switchLayer('metal2',44,'poly');
+  assert.deepEqual(d.vias('poly').map(v=>v.type),['viali','polycont']);
+  d.switchLayer('poly',15,'metal1');
+  assert.equal(d.legs.length,0);
+  d.switchLayer('metal1',40,'metal2');d.extend([50,200]);
+  assert.equal(d.finish(c,'metal2',44).paths.length,1);
+  d.back();d.back();d.back();
+  assert.equal(d.started,false);
+});
+
+test('via snaps to crossing paths, copies as one object and honours cut selection',()=>{
+  const paths=[{layer:'metal1',points:[[0,100],[300,100]]},{layer:'metal2',points:[[60,0],[60,400]]}];
+  assert.deepEqual(viaSnap([62,97],2,paths,['metal1','metal2']),[60,100]);
+  assert.deepEqual(viaSnap([62,97],2,paths,['metal2']),[60,97]);
+  const via={type:'via1',x:60,y:100,rows:2,cols:3};
+  const c={vias:[via]},selection=[ref('vias',0)],clip=clipboard(c,selection,'layout');
+  assert.deepEqual(clip.anchor,[60,100]);
+  assert.throws(()=>paste(c,clip,0,0));
+  assert.throws(()=>moveItems(c,selection,20000,0,false));
+  assert.equal(c.vias.length,1);
+  assert.equal(c.vias[0].x,60);
+  const dest={};
+  const added=paste(dest,clip,-10,30);
+  moveItems(dest,added,30,10,false);
+  assert.deepEqual(dest.vias,[{...via,x:80,y:140}]);
+  const filter=new LayerFilter(['via1']);
+  filter.setEnabled('unselectable','via1',false);
+  assert.deepEqual(filter.filterSelection(c,selection),[]);
+  removeItems(dest,added);
+  assert.deepEqual(dest.vias,[]);
 });
 
 test('MOS input and geometry keys share the 0.01 µm grid and integer finger counts',()=>{

@@ -19,6 +19,8 @@ ENV = dict(os.environ, PDK_ROOT=str(ROOT), PDK="sky130A", PDKPATH=str(PDK),
            MAGIC_RCFILE=str(TECH / "magic/sky130A.magicrc"), LC_ALL="C.UTF-8")
 LAYERS = "nwell psubdiff nsubdiff ndiff pdiff poly locali metal1 metal2 psubdiffcont nsubdiffcont polycont ndiffc pdiffc viali via1".split()
 PATH_LAYERS = ("locali","metal1","metal2","poly")
+# Same Magic paint dimensions (0.01 µm units) for the canvas and export.
+VIA=json.loads((BASE/"ui"/"via.json").read_text())
 PIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 PIN_ROLES = {"pulse","clock","clock_b","high","low","probe","out","io","power","ground"}
 
@@ -45,14 +47,31 @@ def path_rects(path):
         yield [path["layer"],min(x,u)-lo,min(y,v)-lo,max(x,u)+hi,max(y,v)+hi]
 
 
+def via_rects(via):
+    """Paint both landing pads and one cut per array site, centred on x,y."""
+    i=VIA["cuts"].index(via["type"])
+    pitch=VIA["pitch"]
+    x,y=via["x"],via["y"]
+    dx,dy=(via["cols"]-1)*pitch//2,(via["rows"]-1)*pitch//2
+    for j in (i,i+1):
+        half=VIA["pads"][j]//2
+        yield [VIA["layers"][j],x-dx-half,y-dy-half,x+dx+half,y+dy+half]
+    h=VIA["sizes"][i]//2
+    for cy in range(y-dy,y+dy+1,pitch):
+        for cx in range(x-dx,x+dx+1,pitch):
+            yield [via["type"],cx-h,cy-h,cx+h,cy+h]
+
+
 def layout_rects(c):
     yield from c["rects"]
     for path in c.get("paths",[]):
         yield from path_rects(path)
+    for via in c.get("vias",[]):
+        yield from via_rects(via)
 
 
 def validate(c):
-    require(set(c)-{"instances","symbol","placements","paths"}=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
+    require(set(c)-{"instances","symbol","placements","paths","vias"}=={"devices","wires","pins","rects","labels","test"}, "잘못된 셀 형식")
     for k,limit in (("devices",80),("wires",600),("rects",1200)):
         require(isinstance(c[k],list) and len(c[k]) <= limit, f"{k} 개수 초과")
     for d in c["devices"]:
@@ -95,6 +114,17 @@ def validate(c):
         for point in pts:
             require(isinstance(point,list) and len(point)==2,"Path 좌표 오류")
             coords(point)
+    vias=c.get("vias",[])
+    require(isinstance(vias,list) and len(vias)<=VIA["maxVias"],"Via 목록 오류")
+    cuts=0
+    for via in vias:
+        require(isinstance(via,dict) and set(via)=={"type","x","y","rows","cols"}
+                and via["type"] in VIA["cuts"],"Via 종류 또는 형식 오류")
+        coords([via["x"],via["y"]])
+        require(all(type(via[k]) is int and 1<=via[k]<=VIA["maxSide"] for k in ("rows","cols")),
+                "Via 행·열 수 오류")
+        cuts+=via["rows"]*via["cols"]
+        require(cuts<=VIA["maxCuts"],"Via 컷 개수 초과")
     for layer,x,y,u,v in layout_rects(c):
         coords([x,y,u,v])
         require(layer in LAYERS and x<u and y<v,"도형 오류")
@@ -219,7 +249,7 @@ def netlist(work,c,name="design",children=None):
     return top
 
 def extract(work,c,children=None):
-    require(c["rects"] or c.get("paths") or c.get("placements"),"레이아웃에 도형이 없습니다.")
+    require(hierarchy.has_layout(c),"레이아웃에 도형이 없습니다.")
     children=children or {}
     script=layout(c,children)
     (work/"layout.tcl").write_text(script)

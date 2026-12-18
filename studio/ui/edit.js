@@ -1,4 +1,5 @@
 import {stretchPath} from './path.js';
+import {newVias} from './via.js';
 // Pin and geometry operations shared by the inspector, canvas and keyboard.
 export const roles = {
   pulse:'입력 · 펄스', clock:'클럭 · EN', clock_b:'반전 클럭', high:'입력 · 1', low:'입력 · 0',
@@ -82,7 +83,7 @@ export function rename(c,key,i,name) {
   }
 }
 export function shift(item,key,dx,dy) {
-  if(key==='devices'||key==='instances'||key==='placements')return {...item,x:item.x+dx,y:item.y+dy};
+  if(key==='devices'||key==='instances'||key==='placements'||key==='vias')return {...item,x:item.x+dx,y:item.y+dy};
   if(key==='paths')return {...item,points:item.points.map(([x,y])=>[x+dx,y+dy])};
   const a=[...item],n=['wires','rects'].includes(key)?4:2;
   for(let j=a.length-n;j<a.length;j+=2){a[j]+=dx;a[j+1]+=dy}
@@ -126,19 +127,21 @@ export function clipboard(c,selection,view) {
     return {key,item:copy};
   });
   const {key,item}=parts[0];
-  const anchor=key==='devices'||key==='instances'||key==='placements'?[item.x,item.y]:key==='wires'?item.slice(0,2):
+  const anchor=key==='devices'||key==='instances'||key==='placements'||key==='vias'?[item.x,item.y]:key==='wires'?item.slice(0,2):
     key==='paths'?item.points[0]:key==='rects'?item.slice(1,3):item.slice(-2);
   return {view,anchor,parts};
 }
 export function paste(c,clip,dx,dy) {
   const selection=[];
+  const copies=clip.parts.filter(p=>p.key==='vias').map(p=>shift(p.item,'vias',dx,dy));
+  if(copies.length&&newVias(c,copies).length!==copies.length)throw Error('이 위치에 같은 Via가 있습니다.');
   for(const {key,item} of clip.parts){
     const copy=shift(item,key,dx,dy);
     if(key==='instances'||key==='placements'){
       c[key]??=[];
       copy.name=instanceName(c,copy.name,-1,key)
     }
-    if(key==='paths')c.paths??=[];
+    if(key==='paths'||key==='vias')c[key]??=[];
     if(key==='devices')delete copy.layoutName;
     if(key==='pins'||key==='labels')copy[0]=newName(c[key],copy[0]);
     if(key==='pins' && ['pulse','probe','clock','clock_b'].includes(copy[1]) && c.pins.some(p=>roleOf(p,c)===copy[1]))
@@ -203,6 +206,12 @@ export function splitWires(c,symbols={}){
   c.wires=[...parts.values()];
 }
 export function moveItems(c,selection,dx,dy,stretch,symbols={}){
+  const moving=new Set(selection.filter(p=>p.key==='vias').map(p=>p.i));
+  if(moving.size){
+    const rest=c.vias.filter((_,i)=>!moving.has(i));
+    const next=[...moving].map(i=>shift(c.vias[i],'vias',dx,dy));
+    if(newVias({...c,vias:rest},next).length!==moving.size)throw Error('이 위치에 같은 Via가 있습니다.')
+  }
   const moved=new Set(),fixed=new Set(),selectedWires=new Set();
   for(const key of ['pins','devices','instances']){
     (c[key]||[]).forEach((item,i)=>{

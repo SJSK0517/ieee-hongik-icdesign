@@ -6,6 +6,7 @@ export function itemLayer(key,item){
   if(key==='rects')return item[0];
   if(key==='labels')return item[1];
   if(key==='paths')return item.layer;
+  if(key==='vias')return item.type;
   if(key==='placements')return frameLayer
 }
 export class LayerFilter {

@@ -250,7 +250,7 @@ def process(action,body):
         if not cell["pins"]:
             parents=[n for n,c in library.items() if any(i["cell"]==name for i in c.get("instances",[]))]
             engine.require(not parents, "이 셀을 참조하는 상위 셀이 있습니다. 마지막 핀을 삭제할 수 없습니다. " + ", ".join(parents))
-        if not cell["rects"] and not cell.get("paths") and not cell.get("placements"):
+        if not hierarchy.has_layout(cell):
             users=[n for n,c in library.items() if any(i["cell"]==name for i in c.get("placements",[]))]
             engine.require(not users,"상위 셀에서 사용하는 레이아웃을 비울 수 없습니다. " + ", ".join(users))
         library[name]=cell
@@ -312,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:

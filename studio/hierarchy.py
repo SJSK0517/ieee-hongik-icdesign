@@ -90,6 +90,10 @@ def symbol(name, c):
                 children=[i["cell"] for i in c.get("instances",[])], mos=len(c["devices"]))
 
 
+def has_layout(cell):
+    return any(cell.get(k) for k in ("rects","paths","vias","placements"))
+
+
 def resolve(name, top, library, physical=False):
     """Return reachable definitions once. Bound costs even for repeated subtrees."""
     found, costs = {}, {}
@@ -103,7 +107,7 @@ def resolve(name, top, library, physical=False):
         for inst in c.get(field, []):
             child = inst["cell"]
             if physical:
-                if child not in library or not (library[child]["rects"] or library[child].get("paths") or library[child].get("placements")):
+                if child not in library or not has_layout(library[child]):
                     raise ValueError(f"{key} / {inst['name']} · {child} 레이아웃이 비어 있습니다.")
             elif child not in library or not library[child]["pins"]:
                 raise ValueError(f"{key} / {inst['name']} · {child} 셀이나 핀이 없습니다.")

@@ -265,6 +265,21 @@ h2{margin-top:0}
 #tools [data-tool="path"]{display:inline-flex;gap:6px;align-items:center}
 #tools [data-tool="path"]::before{content:"";width:16px;height:12px;background:currentColor;clip-path:polygon(0 100%,0 76%,41% 76%,41% 0,100% 0,100% 24%,58% 24%,58% 100%)}
 #pathLayer,#pathWidth{width:52%}
+#tools [data-tool="via"]{display:inline-flex;align-items:center;gap:6px}
+#tools [data-tool="via"]::before{
+ content:"";width:12px;height:12px;border:1.5px solid currentColor;
+ background:linear-gradient(45deg,transparent 44%,currentColor 45% 55%,transparent 56%),
+            linear-gradient(-45deg,transparent 44%,currentColor 45% 55%,transparent 56%)
+}
+#viaType{width:100%;font:13px var(--mono);padding:7px}
+.via-stack,.via-stack span,.via-grid label{display:flex;align-items:center}
+.via-stack{margin:9px 0;padding:8px;justify-content:space-evenly;gap:6px;background:#152232;color:#eef5ff;font:13px var(--mono);border-radius:6px}
+.via-stack span{gap:5px}
+.via-stack b{color:var(--mint)}
+.via-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.via-grid label{gap:8px;font-size:12px;white-space:nowrap;color:#50617a}
+.via-grid input{width:100%;min-width:0;font:13px var(--mono);color:var(--ink);padding:6px}
+.via-grid input:invalid{border-color:#bd3140;background:#fff4f3}
 .route-state{margin:12px 0 9px;padding:10px;background:#152232;border-radius:6px;font:600 13px var(--mono);color:var(--mint)}
 .route-actions{margin-bottom:10px}
 .route-actions button{text-align:center}
@@ -274,7 +289,9 @@ h2{margin-top:0}
  #tools:has([data-tool="path"]){gap:2px;padding-inline:6px}
  #tools:has([data-tool="path"]) button{padding-inline:5px}
 }
-@media(max-width:1120px){#tools [data-tool="path"]::before{display:none}}
+@media(max-width:1290px){#tools [data-tool="via"]::before,#tools [data-tool="path"]::before{display:none}}
+@media(max-width:1150px){#tools:has([data-tool="via"]) button{padding-inline:3px;font-size:11px}}
+@media(max-width:1060px){#tools:has([data-tool="via"]){flex-wrap:wrap;gap:2px;padding:4px 6px}#workspace:has([data-tool="via"]){grid-template-rows:48px auto minmax(0,1fr) 32px auto}}
 #mosEditor{margin:9px 0;border-top:1px solid #e3eaf2;padding-top:4px}
 #mosEditor input{width:45%;font:13px var(--mono)}
 #mosEditor input:invalid{border-color:#bd3140;background:#fff4f3}

@@ -1,5 +1,6 @@
 import {mosLabel} from './mos.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
+import {viaLayers,viaMasks,viaRects,viaBounds,viaSnap} from './via.js';
 import {frameLayer,itemLayer,atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
 import {shift,handles,resize,roleOf,moveItems,paste,splitWires,instancePins,canPlace} from './edit.js';
@@ -31,6 +32,7 @@ export function setup(state,actions){
  });
  svg.addEventListener('pointerleave',()=>{
   if(!s.drag&&s.tool==='ruler'){rulerCursor=s.preview=null;drawRulers()}
+  if(!s.drag&&['path','via'].includes(s.tool)){s.preview=null;draw()}
  });
  for(const event of ['keydown','keyup'])document.addEventListener(event,e=>{
   if(s.tool==='ruler'&&s.preview&&rulerCursor&&['Shift','Alt'].includes(e.key))trackRuler(rulerCursor,e)
@@ -57,6 +59,10 @@ function fitCell(){
   [...c.pins.map(a=>a.slice(-2)),...c.devices.flatMap(d=>[[d.x-45,d.y-35],[d.x+70,d.y+35]]),...c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]])];
  if(layout())for(const path of c.paths||[]){
   for(const [,x,y,u,v] of pathRects(path))pairs.push([x,y],[u,v])
+ }
+ if(layout())for(const via of c.vias||[]){
+  const [x,y,u,v]=viaBounds(via);
+  pairs.push([x,y],[u,v])
  }
  if(layout())for(const item of c.placements||[]){
   const [x,y,u,v]=bounds(item,s.layouts);
@@ -254,12 +260,25 @@ function tracePath(path,i,preview=false){
  if(preview||selected)b+='<path d="'+d+'" fill="none" stroke="'+(preview?white:amber)+'" stroke-width="1.3" stroke-dasharray="6 4"/>';
  return b
 }
+function traceVia(via,i=-1){
+ const [x,y,u,v]=viaBounds(via),selected=i>=0&&chosen('vias',i);
+ if(i>=0&&s.filters.selectable(via.type))hit('vias',i,X(x),Y(v),X(u),Y(y));
+ let b=viaRects(via).map(box=>painted(box)).join('');
+ if((i<0||selected)&&s.filters.visible(via.type)){
+  const ink=selected?amber:teal;
+  b+=rect(X(x)-2,Y(v)-2,(u-x)*z.k+4,(v-y)*z.k+4,'none',ink,
+   'stroke-width="1.6" '+(selected?'':'stroke-dasharray="5 3"'))
+ }
+ return b
+}
 function routePreview(){
- const points=s.preview&&s.route.length?extendPath(s.route,s.preview,s.reverse):s.route;
- ui.routeStatus(points);
- if(!s.filters.visible(s.layer))return '';
- let b=tracePath({layer:s.layer,width:s.widths[s.layer],points},-1,true);
- for(const [x,y] of s.route)b+=rect(X(x)-3,Y(y)-3,6,6,amber,'#122132');
+ const draft=s.route,points=s.preview&&draft.started?extendPath(draft.points,s.preview,s.reverse):draft.points;
+ const vias=draft.vias(s.layer);
+ ui.routeStatus(points,vias.length);
+ let b=draft.legs.map(p=>tracePath(p,-1,true)).join('');
+ b+=tracePath({layer:s.layer,width:s.widths[s.layer],points},-1,true);
+ if(s.filters.visible(s.layer))for(const [x,y] of draft.points)b+=rect(X(x)-3,Y(y)-3,6,6,amber,'#122132');
+ for(const via of vias)b+=traceVia(via);
  if(s.preview&&s.pathSnap)b+=rect(X(s.preview[0])-7,Y(s.preview[1])-7,14,14,'none',teal,'stroke-width="2"');
  return b
 }
@@ -287,8 +306,9 @@ function physical(){
   b+=painted(box,chosen('rects',i))
  });
  (c.paths||[]).forEach((p,i)=>b+=tracePath(translated('paths',i,p),i));
+ (c.vias||[]).forEach((v,i)=>b+=traceVia(translated('vias',i,v),i));
  items.forEach((p,i)=>{
-  if(chosen('placements',i)||s.levels===0||z.k>.56||s.tool==='path'||(s.layouts[p.cell].mos&&z.k>=.38))b+=maskPorts(p)
+  if(chosen('placements',i)||s.levels===0||z.k>.56||s.tool==='path'||s.tool==='via'||(s.layouts[p.cell].mos&&z.k>=.38))b+=maskPorts(p)
  });
  if(s.tool==='instance'&&s.master&&s.preview){
   const draft=atCorner(s.master,s.layouts,...s.preview,s.orient,s.mosDraft);
@@ -304,6 +324,11 @@ function physical(){
   b+=rect(a+offset-w/2,t-10,w,20,'#101c30',col,'rx="3"')+text(a+offset,t+4,name,col,12,'middle')
  });
  if(s.tool==='path')b+=routePreview();
+ if(s.tool==='via'&&s.preview){
+  const [x,y]=s.preview;
+  b+=traceVia({...s.via,x,y});
+  if(s.pathSnap)b+=line(X(x)-9,Y(y),X(x)+9,Y(y),teal)+line(X(x),Y(y)-9,X(x),Y(y)+9,teal)
+ }
  const drag=s.drag;
  if(drag?.type==='rect'&&s.preview){
   const [x,y]=drag.start,[u,v]=s.preview;
@@ -526,7 +551,7 @@ export function draw(){
    b+=rect(X(x)-4,Y(y)-4,8,8,amber,'#09182b','rx="1"')
   }
  }
- if(s.preview&&!['pan','select','ruler'].includes(s.tool)){
+ if(s.preview&&!['pan','select','ruler','via'].includes(s.tool)){
   const [x,y]=s.preview;b+=dot(X(x),Y(y),4,amber)
  }
  if(layout())b+='<g id="rulers" pointer-events="none"></g>';
@@ -538,7 +563,7 @@ function route([x,y],[u,v]){
  return [[x,y,a,b],[a,b,u,v]].filter(([x,y,u,v])=>x!==u||y!==v)
 }
 function hiddenCopyLayer(){
- if(layout())return s.clip.parts.map(({key,item})=>itemLayer(key,item)).find(name=>!s.filters.visible(name))
+ if(layout())return s.clip.parts.flatMap(({key,item})=>key==='vias'?viaMasks(item):[itemLayer(key,item)]).find(name=>!s.filters.visible(name))
 }
 function ghost(){
  if(hiddenCopyLayer())return '';
@@ -553,6 +578,8 @@ function ghost(){
    b+=line(X(row[0]),Y(row[1]),X(row[2]),Y(row[3]),amber,2)
   }else if(key==='paths'){
    b+=tracePath(row,-1,true)
+  }else if(key==='vias'){
+   b+=traceVia(row)
   }else if(key==='placements'){
    b+=mask(row,-1,true)
   }else if(key==='instances'){
@@ -592,12 +619,25 @@ function tracking(px,click){
  draw()
 }
 function snapped(screen,e){
- if(layout()&&!s.filters.visible(s.layer))return snap(world(...screen));
- if(layout()&&s.tool==='path'){
+ if(layout()&&s.tool!=='via'&&!s.filters.visible(s.layer))return snap(world(...screen));
+ if(layout()&&(s.tool==='path'||s.tool==='via')){
   const raw=world(...screen),c=s.cell;
   const ports=c.labels.concat((c.placements||[]).flatMap(p=>portsOf(p,s.layouts)));
-  const near=e?.altKey?null:pathPin(raw,z.k,ports,c.paths||[],s.layer);
-  const last=s.route.at(-1);
+  for(const via of c.vias||[])if(s.filters.visible(via.type)){
+   for(const layer of viaLayers(via.type))ports.push(['',layer,via.x,via.y])
+  }
+  const layers=(s.tool==='via'?viaLayers(s.via.type):[s.layer]).filter(l=>s.filters.visible(l));
+  let near=null;
+  if(!e?.altKey)for(const layer of layers){
+   const point=pathPin(raw,z.k,ports,c.paths||[],layer);
+   const dist=([x,y])=>Math.hypot(x-raw[0],y-raw[1]);
+   if(point&&(!near||dist(point)<dist(near)))near=point
+  }
+  if(s.tool==='via'){
+   if(!e?.altKey)near??=viaSnap(raw,z.k,c.paths||[],layers);
+   s.pathSnap=!!near;return near||snap(raw)
+  }
+  const last=s.route.last;
   const p=near&&!e?.shiftKey?near:pathPoint(near||raw,last,z.k,e?.shiftKey,e?.altKey);
   s.pathSnap=!!same(near,p);
   return p
@@ -637,6 +677,7 @@ function down(e){
  }
  if(layout()&&['path','label','rect'].includes(s.tool)&&!ui.allowDrawing(s.layer))return;
  const p=snapped(screen,e),[x,y]=p;s.preview=p;
+ if(s.tool==='via'){ui.placeVia(x,y);return}
  if(s.tool==='instance'){ui.place(x,y);return}
  if(s.tool==='copy'){
   const hit=pick(screen,e.altKey);
@@ -678,12 +719,12 @@ function down(e){
   return
  }
  if(s.tool==='path'){
-  const previous=s.route.at(-1);
+  const previous=s.route.last;
   if(previous&&same(previous,p)){
-   if(s.route.length>1)ui.finishPath();
+   if(s.route.ready)ui.finishPath();
    return
   }
-  s.route=extendPath(s.route,p,s.reverse);draw();return
+  s.route.extend(p,s.reverse);draw();return
  }
  if(s.tool==='rect'){s.drag={type:'rect',start:p};return}
  if(s.tool==='wire'){
@@ -744,7 +785,7 @@ function up(e){
   const [px,py]=xy(e);
   const child=layout()?hits.find(h=>h.key==='placements'&&px>=h.x&&px<=h.u&&py>=h.y&&py<=h.v):
    s.sel?.key==='instances'?s.sel:null;
-  if(d.type==='move'&&s.tool==='select'&&child&&s.sel?.key!=='paths'){
+  if(d.type==='move'&&s.tool==='select'&&child&&!['paths','vias'].includes(s.sel?.key)){
    const i=child.i;
    const enter=lastClick?.i===i&&e.timeStamp-lastClick.time<500&&Math.hypot(px-lastClick.px,py-lastClick.py)<6;
    lastClick=enter?null:{i,time:e.timeStamp,px,py};

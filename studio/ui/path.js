@@ -1,3 +1,4 @@
+import {viaStack,newVias} from './via.js';
 // Layout paths are open Manhattan polylines. One grid unit is 0.01 µm.
 export const pathLayers=['metal1','metal2','locali','poly'];
 const same=([x,y],[u,v])=>x===u&&y===v;
@@ -80,4 +81,44 @@ export function checkPath(path){
   if(!Number.isInteger(path.width)||path.width<1||path.width>10000)throw Error('배선 폭은 0.01~100 µm입니다.');
   if(path.points.length<2||path.points.length>601)throw Error('배선은 1~600개 선분으로 그리세요.');
   if(pathRects(path).some(r=>r.slice(1).some(n=>Math.abs(n)>20000)))throw Error('배선 외곽이 ±200 µm를 벗어납니다.')
+}
+
+// Keep every section provisional until a single commit. A section with
+// only a start point can anchor a via but never becomes an empty Path.
+export class PathDraft {
+  legs=[];
+  points=[];
+  get last(){return this.points.at(-1)}
+  get started(){return !!this.points.length}
+  get ready(){return this.points.length>1||this.legs.some(p=>p.points.length>1)}
+  extend(point,reverse){this.points=extendPath(this.points,point,reverse)}
+  switchLayer(from,width,to){
+    if(from===to||!this.started)return;
+    // Changing one's mind at the same vertex replaces the pending switch.
+    if(this.points.length===1&&this.legs.length){
+      if(this.legs.at(-1).layer===to)return this.back();
+      return
+    }
+    this.legs.push({layer:from,width,points:this.points});
+    this.points=[this.last]
+  }
+  back(){
+    if(this.points.length>1||!this.legs.length){this.points.pop();return}
+    const prev=this.legs.pop();
+    this.points=prev.points;
+    return prev
+  }
+  vias(layer){
+    return this.legs.flatMap((p,i)=>viaStack(p.layer,this.legs[i+1]?.layer||layer,p.points.at(-1)))
+  }
+  finish(cell,layer,width){
+    if(!this.ready)throw Error('시작점과 끝점을 클릭하세요.');
+    const paths=[...this.legs,{layer,width,points:this.points}]
+      .filter(p=>p.points.length>1).map(p=>({...p,points:compactPath(p.points)}));
+    for(const p of paths)checkPath(p);
+    const all=(cell.paths||[]).concat(paths);
+    if(all.length>600||all.reduce((n,p)=>n+p.points.length-1,0)>2400)throw Error('셀의 배선 개수 한도를 넘었습니다.');
+    const vias=newVias(cell,this.vias(layer));
+    return {paths,vias}
+  }
 }
