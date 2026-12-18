@@ -9,7 +9,7 @@ import {
 import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath} from './ui/path.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {
-  cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
+  cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
   paste, removeItems, rename, resize, roleOf, splitWires
 } from './ui/edit.js';
 
@@ -368,4 +368,11 @@ test('clones include current edits, hierarchical MOS parameters and implicit sym
   delete inferred.symbol;
   assert.deepEqual(cellDraft(inferred,false,'inv').symbol,{kind:'inv'});
   assert.equal(inferred.symbol,undefined)
+});
+
+test('cell management counts both schematic and layout users exactly once',()=>{
+  const s={a:{children:['inv']},b:{children:[]},c:{children:['inv']}};
+  const l={a:{placements:[]},b:{placements:[{cell:'inv'}]},c:{placements:[{cell:'inv'}]}};
+  assert.deepEqual(cellUsers('inv',s,l),['a','b','c']);
+  assert.deepEqual(cellUsers('tg',s,l),[])
 });

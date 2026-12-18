@@ -14,7 +14,7 @@ BASE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("PDK_ROOT", Path.home() / "ieee-pdk/ff08")).resolve()
 PDK = ROOT / "sky130A"
 TECH = PDK / "libs.tech"
-MAGIC = str(Path.home() / 'ieee-tools/bin/magic')
+MAGIC = os.environ.get('MAGIC_BIN',str(Path.home() / 'ieee-tools/bin/magic'))
 ENV = dict(os.environ, PDK_ROOT=str(ROOT), PDK="sky130A", PDKPATH=str(PDK),
            MAGIC_RCFILE=str(TECH / "magic/sky130A.magicrc"), LC_ALL="C.UTF-8")
 LAYERS = "nwell psubdiff nsubdiff ndiff pdiff poly locali metal1 metal2 psubdiffcont nsubdiffcont polycont ndiffc pdiffc viali via1".split()

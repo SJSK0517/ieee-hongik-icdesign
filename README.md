@@ -9,7 +9,29 @@
 | 계층 레이아웃 편집과 DRC | 웹 편집기, Magic | 오류 위치, 계층 MAG, GDSII |
 | 회로도와 레이아웃 비교 | Netgen LVS | 핀, 연결, 소자 속성 비교 |
 
-## 실행
+## 학생용 Docker 시험판
+
+Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다. **이미지가 든 실습용 ZIP**을 전부 풀고 `Start_Design_Environment.bat`를 더블클릭하면 [실습 화면](http://127.0.0.1:3000/)이 열립니다. 실습 후 Ctrl+S로 저장하고 `Stop_Design_Environment.bat`로 종료합니다. [실습 시작 안내](docker/STUDENT.md)를 참고하세요.
+
+- Xschem, ngspice, Magic, Netgen LVS, KLayout과 SKY130A 소자 모델을 이미지에 포함합니다. 웹 편집기를 사용하며 KLayout은 GDS 확인에 배치 모드로 사용합니다.
+- 한 Docker 환경에 실습 라이브러리 하나를 둡니다. `hongik-ic-lab-student` 볼륨의 `/work/cells`와 `/work/results`가 컨테이너 교체 후에도 남습니다. 예제는 처음에만 복사합니다. 기존 WSL 작업 폴더와는 분리됩니다.
+- **이름 변경**은 상위 셀의 회로도와 레이아웃을 함께 갱신합니다. **삭제**한 셀은 **휴지통**에서 복원할 수 있습니다. **설계 셀 내보내기**로 저장된 셀 전체를 백업하세요.
+- 이 문서 아래의 예제 링크는 WSL용입니다. Docker에서는 포트 번호를 `8766`에서 `3000`으로 바꾸면 같은 예제가 열립니다.
+
+### 강사용 이미지와 오프라인 ZIP 만들기
+
+저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
+
+```sh
+python3 docker/package.py ../Hongik-IC-Lab-0.1.0-windows-amd64.zip
+```
+
+- 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.
+- 네트워크를 끈 컨테이너에서 `finger_inv`와 `hier_dff`의 시뮬레이션, DRC, LVS, GDS 읽기를 검사한 뒤 이미지 TAR, 실행 파일, 소스와 SHA-256을 묶습니다. 이미지 태그는 `compose.yaml`, 시작 BAT, 패키징 스크립트에서 함께 올리세요.
+- 실행 중인 실습 환경은 `docker compose exec -T studio python3 smoke.py`로 재검사할 수 있습니다. 여기서는 임시 폴더와 이미지 안의 기본 예제를 사용합니다.
+- 시험판은 로컬 사용을 전제로 합니다. 실습반에 재배포하기 전 [도구와 PDK 고지](docker/NOTICES.md)를 살펴보고, 각 패키지에 필요한 소스 제공 방식을 확인하세요. ZIP의 `lab-source.tar`에는 이 저장소의 앱과 빌드 파일이 들어 있습니다.
+
+## Linux 또는 WSL에서 직접 실행
 
 설계 도구와 PDK는 별도로 설치해야 합니다. 테스트한 환경은 Ubuntu 24.04, Python 3.12, Xschem 3.4.4, ngspice 42, Magic 8.3.715, Netgen LVS 1.5.133입니다. Python 패키지 추가 설치는 필요 없습니다.
 

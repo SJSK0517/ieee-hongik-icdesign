@@ -2,7 +2,7 @@ import {pathLayers,pathLength,compactPath,checkPath} from './path.js';
 import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} from './mos.js';
 import {matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
-import {cellNameError,suggestCellName,cellDraft,instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
+import {cellUsers,cellNameError,suggestCellName,cellDraft,instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
 import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -55,7 +55,7 @@ async function wait(fn,msg='저장 중',onError=toast){
 function openCell(name,initialView,stack=[]){
  if(s.cell&&dirty()&&!confirm('저장하지 않은 변경을 버리고 셀을 열까요?'))return;
  wait(async()=>{
-  apply(await api('open',{name}),true);s.stack=stack;
+  apply(await api('open',{name,fallback:!s.cell}),true);s.stack=stack;
   if(initialView==='wave'&&s.results.sim?.tran)s.view='wave';
   if(['symbol','layout'].includes(initialView))s.view=initialView;
   $('inspector').scrollTop=0
@@ -65,56 +65,98 @@ const cellDialog=$('cellDialog'),cellName=$('cellName');
 function cellError(message=''){
  $('cellError').textContent=message;
  cellName.setAttribute('aria-invalid',String(!!message));
- if(message)cellName.select()
+ if(message&&!cellName.disabled)cellName.select()
 }
-async function startCell(blank){
+async function startCell(mode){
  if(mosPending)await mosPending;
  if(!s.cell||s.busy||cellDialog.open)return;
  if($('mosError')?.textContent&&s.sel){toast('MOS 치수를 확인하거나 Esc로 선택을 해제하세요.');return}
- cellDialog.dataset.mode=blank?'new':'clone';
- $('cellTitle').textContent=blank?'새 셀 만들기':'셀 복제';
- $('cellDescription').textContent=blank?'빈 회로도와 레이아웃으로 시작합니다.':
-  s.name+'의 '+(dirty()?'저장하지 않은 변경을 포함한 ':'')+'회로도, 심볼, 레이아웃을 새 이름으로 저장합니다.';
- $('submitCell').textContent=blank?'만들기':'복제하기';
- $('discardWarning').hidden=!(blank&&dirty());
+ const users=cellUsers(s.name,s.symbols,s.layouts);
+ const used=users.length?'상위 셀 '+users.join(', '):'';
+ const removing=mode==='delete',restoring=mode==='restore';
+ const labels={
+  new:['새 셀 만들기','만들기','빈 회로도와 레이아웃으로 시작합니다.'],
+  clone:['셀 복제','복제하기',s.name+'의 회로도, 심볼, 레이아웃을 현재 편집 내용으로 복제합니다.'],
+  rename:['셀 이름 변경','이름 변경',s.name+'의 이름을 바꿉니다. '+(used?used+'의 회로도와 레이아웃 참조도 갱신합니다.':'')],
+  delete:['셀 삭제','휴지통으로 이동',used?used+'에서 사용 중입니다. 참조를 먼저 제거하세요.':
+          s.name+' 셀과 실행 결과를 휴지통으로 옮깁니다. 나중에 복원할 수 있습니다.'],
+  restore:['휴지통','복원','복원할 셀을 선택하세요. 같은 이름의 셀은 덮어쓰지 않습니다.']
+ };
+ const [title,label,info]=labels[mode],blocked=removing&&!!used;
+ cellDialog.dataset.mode=mode;
+ $('cellTitle').textContent=title;
+ $('cellDescription').textContent=info+(!blocked&&dirty()&&!['new','clone'].includes(mode)?' 현재 변경을 먼저 저장합니다.':'');
+ $('submitCell').textContent=label;
+ $('submitCell').hidden=blocked;
+ $('submitCell').className=removing?'remove-cell':'primary';
+ $('discardWarning').hidden=mode!=='new'||!dirty();
  $('discardEdits').checked=false;
- cellName.value=suggestCellName(s.cells,blank?'':s.name);
- cellError();cellDialog.showModal();cellName.select()
+ $('nameField').hidden=cellName.disabled=removing||restoring;
+ $('trashField').hidden=!restoring;
+ if(restoring){
+  $('trashList').replaceChildren(...s.trash.map(({id,name})=>{
+   const date=new Date(Number(id.split('-')[0])/1e6).toLocaleString('ko-KR');
+   return new Option(name+' · '+date,id)
+  }))
+ }
+ cellName.value=mode==='rename'?s.name:suggestCellName(s.cells,mode==='clone'?s.name:'');
+ cellError();cellDialog.showModal();
+ if(restoring)$('trashList').focus();
+ else if(removing)$('cancelCell').focus();
+ else cellName.select()
 }
 cellName.addEventListener('input',()=>cellError());
+$('trashList').addEventListener('change',()=>cellError());
+$('discardEdits').addEventListener('change',()=>cellError());
 $('cancelCell').addEventListener('click',()=>cellDialog.close());
 cellDialog.addEventListener('cancel',e=>{if(s.busy)e.preventDefault()});
 $('cellForm').addEventListener('submit',async e=>{
  e.preventDefault();
- if(s.busy||!cellDialog.open)return;
- const blank=cellDialog.dataset.mode==='new',name=cellName.value.trim();
- const error=cellNameError(s.cells,name);
- if(error){cellError(error);return}
- if(blank&&dirty()&&!$('discardEdits').checked){
+ const button=$('submitCell');
+ if(s.busy||!cellDialog.open||button.hidden||button.disabled)return;
+ const mode=cellDialog.dataset.mode,name=cellName.value.trim(),source=s.name;
+ if(!cellName.disabled){
+  const error=cellNameError(s.cells,name);
+  if(error){cellError(error);return}
+ }
+ if(mode==='new'&&dirty()&&!$('discardEdits').checked){
   $('cellError').textContent='현재 편집 내용을 유지하려면 취소한 뒤 먼저 저장하세요.';
   $('discardEdits').focus();return
  }
- const view=s.view,button=$('submitCell'),label=button.textContent;
- cellName.readOnly=button.disabled=$('cancelCell').disabled=true;
+ const view=s.view,label=button.textContent;
+ const restore=s.trash?.find(a=>a.id===$('trashList').value);
+ cellName.readOnly=button.disabled=$('cancelCell').disabled=$('trashList').disabled=true;
  button.textContent='저장 중';
  try{
   await wait(async()=>{
-   const cell=cellDraft(s.cell,blank,currentSymbol().kind);
-   // Omit the source revision so even a concurrent create cannot overwrite a cell.
-   apply(await api('save',{name,cell}),true);
+   let data;
+   if(mode==='new'||mode==='clone'){
+    const cell=cellDraft(s.cell,mode==='new',currentSymbol().kind);
+    data=await api('save',{name,cell})
+   }else{
+    await save();
+    data=await api(mode,mode==='restore'?restore:{name:source,newName:name,revision:s.revision});
+    if(mode==='rename'){
+     measurements.set(name,s.rulers);measurements.delete(source)
+    }
+    if(mode==='delete')measurements.delete(source);
+    if(mode!=='restore')s.clip=null
+   }
+   apply(data,true);
    s.stack=[];
-   if(view==='layout'||(!blank&&view==='symbol'))s.view=view;
+   if(view==='layout'||(mode!=='new'&&view==='symbol'))s.view=view;
    $('inspector').scrollTop=0;
    cellDialog.close()
   },'셀 저장 중',cellError)
  }finally{
   button.textContent=label;
-  cellName.readOnly=button.disabled=$('cancelCell').disabled=false
+  cellName.readOnly=button.disabled=$('cancelCell').disabled=$('trashList').disabled=false
  }
  if(!cellDialog.open){
   $('cells').querySelector('.on')?.scrollIntoView({block:'nearest'});
   $('canvas').focus();
-  toast(name+(blank?' 셀을 만들었습니다.':' 셀로 복제했습니다.'))
+  toast({new:name+' 셀을 만들었습니다.',clone:name+' 셀로 복제했습니다.',rename:source+' → '+name,
+    delete:source+' 셀을 휴지통으로 옮겼습니다.',restore:s.name+' 셀을 복원했습니다.'}[mode])
  }
 });
 async function save(){
@@ -514,6 +556,13 @@ function badge(k){
  return r.match?['PASS','good']:['FAIL','bad']
 }
 function library(){
+ const builtin=basicMOS(s.name);
+ for(const id of ['renameCell','deleteCell']){
+  $(id).disabled=builtin;
+  $(id).title=builtin?'기본 MOS는 다른 셀의 소자 생성에 필요합니다.':s.name+' '+$(id).textContent
+ }
+ $('trashCell').disabled=!s.trash?.length;
+ $('trashCell').textContent='휴지통'+(s.trash?.length?' '+s.trash.length:'');
  $('trail').innerHTML=s.stack.length?s.stack.map((p,i)=>'<button data-up="'+i+'" title="'+p.instance+' · 상위 회로">'+p.name+'</button> / ').join(''):'Analog /';
  $('name').textContent=s.name;$('changed').textContent=dirty()?'●':'';
  $('status').textContent=dirty()?'변경됨':'저장됨';
@@ -774,7 +823,8 @@ document.addEventListener('click',async e=>{
  if(d.log)showReport(d.log);
  if(d.result==='sim')view('wave');if(d.result==='drc')view('layout');if(d.result==='lvs')showReport('compare.out');
  if(d.zoom)d.zoom==='fit'?fit():zoom(d.zoom==='in'?1.3:1/1.3);
- const fn={shrink:()=>grow(-1),grow:()=>grow(1),help:()=>$('modal').showModal(),new:()=>startCell(true),clone:()=>startCell(false),run:()=>run('all'),save:()=>wait(save),undo:()=>undo(),redo:()=>undo(true),remove};
+ const fn={shrink:()=>grow(-1),grow:()=>grow(1),help:()=>$('modal').showModal(),new:()=>startCell('new'),clone:()=>startCell('clone'),
+  renameCell:()=>startCell('rename'),deleteCell:()=>startCell('delete'),trashCell:()=>startCell('restore'),run:()=>run('all'),save:()=>wait(save),undo:()=>undo(),redo:()=>undo(true),remove};
  if(el.id&&Object.hasOwn(fn,el.id))fn[el.id]()
 });
 document.addEventListener('focusout',e=>{

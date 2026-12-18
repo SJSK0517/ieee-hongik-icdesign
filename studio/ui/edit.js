@@ -7,6 +7,10 @@ export const roles = {
 export const pinName = /^[a-z][a-z0-9_]{0,63}$/i;
 const sameName = (a,b) => a.toUpperCase() === b.toUpperCase();
 const match = (rows,name) => rows.find(r=>sameName(r[0],name));
+export function cellUsers(name,symbols,layouts) {
+  return Object.keys(symbols).filter(n=>symbols[n].children.includes(name)||
+    layouts[n].placements?.some(i=>i.cell===name));
+}
 export function cellNameError(names,name) {
   if(!name)return '셀 이름을 입력하세요.';
   if(!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name))return '영문자로 시작하고 영문, 숫자, 밑줄만 사용해 32자 이내로 입력하세요.';

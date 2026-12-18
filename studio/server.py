@@ -1,10 +1,14 @@
 """Loopback-only UI for the Hongik IC lab."""
 import hashlib
+import io
+import zipfile
 import json
 import mimetypes
 import os
 import re
 import shutil
+import secrets
+import time
 import sys
 import tempfile
 import threading
@@ -16,9 +20,11 @@ import hierarchy
 import pcell
 
 ROOT=engine.BASE
-CELLS=ROOT/"cells"
-RUNS=ROOT/"results"
-PORT=8766
+DATA=Path(os.environ.get("LAB_DATA",ROOT)).resolve()
+CELLS=DATA/"cells"
+RUNS=DATA/"results"
+BIND=os.environ.get("LAB_BIND","127.0.0.1")
+PORT=int(os.environ.get("LAB_PORT","8766"))
 HOST=f"127.0.0.1:{PORT}"
 URL=f"http://{HOST}"
 LOCK=threading.Lock()
@@ -26,6 +32,24 @@ EXPORTS={"magic.zip","design.sym","xschem.zip","design.sch","design.mag","design
          "test.cir","tran.raw","dc.dat","tran.dat","xschem.log","ngspice.log",
          "magic.log","netgen.log","compare.out","layout.tcl"}
 NAME=hierarchy.CELL_NAME
+
+def initialize():
+    # A populated volume belongs to its student, including renamed or deleted examples.
+    if DATA!=ROOT and not CELLS.exists():
+        DATA.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=DATA) as staging:
+            target=Path(staging)/"cells"
+            shutil.copytree(ROOT/"cells",target)
+            target.rename(CELLS)
+
+
+def project_archive():
+    output=io.BytesIO()
+    with zipfile.ZipFile(output,"w",zipfile.ZIP_DEFLATED) as archive:
+        for name in catalog():
+            archive.write(CELLS/(name+".json"),"cells/"+name+".json")
+    return output.getvalue()
+
 
 def encode(data):
     return json.dumps(data,ensure_ascii=False,allow_nan=False).encode()
@@ -77,6 +101,126 @@ def layout_library(library):
     return views
 
 
+def trash_items():
+    entries=[]
+    for path in sorted((CELLS/".trash").glob("*/*.json"),reverse=True):
+        if re.fullmatch(r"[0-9]{20}-[a-f0-9]{8}",path.parent.name) and re.fullmatch(NAME,path.stem):
+            entries.append(dict(name=path.stem,id=path.parent.name))
+    return entries
+
+
+def check_available(name):
+    engine.require(isinstance(name,str) and re.fullmatch(NAME,name),"영문자로 시작하는 셀 이름을 입력하세요.")
+    engine.require(not any(p.stem.lower()==name.lower() for p in CELLS.glob("*.json")),
+                   "이미 사용 중인 셀 이름입니다. 다른 이름을 입력하세요.")
+
+
+def references(cell,name):
+    return any(i["cell"]==name for k in ("instances","placements") for i in cell.get(k,[]))
+
+
+def retarget(cell,name,new):
+    for key in ("instances","placements"):
+        for item in cell.get(key,[]):
+            if item["cell"]==name:
+                item["cell"]=new
+
+
+def manage(action,body,library):
+    # Called under LOCK. Apply checks to the on-disk state, even for stale tabs.
+    name=body["name"]
+    src=CELLS/(name+".json")
+    results=RUNS/name
+    if action=="restore":
+        token=body["id"]
+        engine.require(any(i==dict(name=name,id=token) for i in trash_items()),"휴지통에 해당 셀이 없습니다.")
+        check_available(name)
+        saved=CELLS/".trash"/token/src.name
+        cell=read(saved)
+        engine.validate(cell)
+        version(name,cell,library)
+        old=RUNS/".trash"/token
+        has_results=old.exists()
+        if has_results:
+            engine.require(not results.exists(),"같은 이름의 실행 결과가 이미 있습니다.")
+            old.rename(results)
+        try:
+            saved.rename(src)
+        except OSError:
+            if has_results:
+                results.rename(old)
+            raise
+        return name
+
+    engine.require(name not in pcell.KINDS,"기본 NMOS·PMOS는 다른 셀의 소자 생성에 필요합니다.")
+    engine.require(name in library and body.get("revision")==version(name,library[name],library),
+                   "셀이 변경되었습니다. 다시 열어 주세요.")
+    parents=[n for n,c in library.items() if references(c,name)]
+    token=f"{time.time_ns():020d}-{secrets.token_hex(4)}"
+    if action=="delete":
+        engine.require(not parents,"상위 셀에서 사용 중입니다. "+", ".join(parents))
+        remaining=[n for n in library if n!=name]
+        engine.require(remaining,"마지막 셀은 삭제할 수 없습니다.")
+        fallback="inv" if "inv" in remaining else remaining[0]
+        version(fallback,library[fallback],library)
+        folder=CELLS/".trash"/token
+        folder.mkdir(parents=True)
+        src.rename(folder/src.name)
+        try:
+            if results.exists():
+                (RUNS/".trash").mkdir(exist_ok=True)
+                results.rename(RUNS/".trash"/token)
+        except OSError:
+            (folder/src.name).rename(src)
+            raise
+        return fallback
+
+    new=body["newName"]
+    check_available(new)
+    engine.require(new not in pcell.KINDS,"기본 MOS 셀 이름은 예약되어 있습니다.")
+    dest=CELLS/(new+".json")
+    # Freeze name-dependent symbol inference (e.g. inv) to preserve pin coordinates.
+    cell=library.pop(name)
+    kind=hierarchy.symbol(name,cell)["kind"]
+    if kind!=hierarchy.symbol(new,cell)["kind"]:
+        cell["symbol"]={**cell.get("symbol",{}),"kind":kind}
+    library[new]=cell
+    for parent in parents:
+        retarget(library[parent],name,new)
+    for n in [new,*parents]:
+        version(n,library[n],library)
+    files={CELLS/(p+".json"):library[p] for p in parents}
+    # Parents in the trash must still be restorable after a child is renamed.
+    for entry in trash_items():
+        path=CELLS/".trash"/entry["id"]/(entry["name"]+".json")
+        saved=read(path)
+        if references(saved,name):
+            retarget(saved,name,new)
+            files[path]=saved
+    backup={p:p.read_bytes() for p in files}
+    target=RUNS/new
+    engine.require(not target.exists(),"대상 이름의 실행 결과가 이미 있습니다.")
+    moved=False
+    written=[]
+    try:
+        store(dest,cell)
+        for path,doc in files.items():
+            store(path,doc)
+            written.append(path)
+        if results.exists():
+            results.rename(target)
+            moved=True
+        src.unlink()
+    except OSError:
+        if moved:
+            target.rename(results)
+        for path in written:
+            path.write_bytes(backup[path])
+        dest.unlink(missing_ok=True)
+        raise
+    return new
+
+
 def process(action,body):
     name=body["name"]
     engine.require(re.fullmatch(NAME,name),"셀 이름은 영어로 시작하는 영문·숫자·밑줄 1~32자입니다.")
@@ -88,6 +232,10 @@ def process(action,body):
         engine.validate(body["cell"])
         return hierarchy.symbol(name,body["cell"])
     library=catalog()
+    if action in ("rename","delete","restore"):
+        return process("open",dict(name=manage(action,body,library)))
+    if action=="open" and body.get("fallback") and not path.exists() and library:
+        return process("open",dict(name="inv" if "inv" in library else next(iter(library))))
     if action=="save":
         cell=body["cell"]
         engine.validate(cell)
@@ -96,6 +244,7 @@ def process(action,body):
                            "같은 이름이 있거나 다른 창에서 변경한 셀입니다. 다른 이름으로 복제하세요.")
         else:
             engine.require(not body.get("revision"),"원본 셀이 없습니다.")
+            check_available(name)
         engine.require(not any(n!=name and n.lower()==name.lower() for n in library),
                        "대소문자만 다른 셀 이름이 있습니다.")
         if not cell["pins"]:
@@ -136,7 +285,7 @@ def process(action,body):
             store(state,{"revision":rev,"results":result})
     files=sorted(file for file in EXPORTS if result and (folder/file).is_file())
     return {"name":name,"cell":cell,"revision":rev,"results":result,"files":files,
-            "layouts":layout_library(library),
+            "layouts":layout_library(library),"trash":trash_items(),
             "cells":sorted(library),"symbols":{n:hierarchy.symbol(n,c) for n,c in library.items()}}
 
 class Handler(BaseHTTPRequestHandler):
@@ -151,9 +300,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition",f'attachment; filename="{file}"')
         self.end_headers()
         self.wfile.write(data)
+    def local_host(self):
+        return self.headers.get("Host") in (HOST,f"localhost:{PORT}")
     def do_GET(self):
-        if self.headers.get("Host")!=HOST:
+        if not self.local_host():
             return self.send_error(403)
+        if self.path=="/project.zip":
+            with LOCK:
+                archive=project_archive()
+            return self.reply(archive,"application/zip",file="hongik-cells.zip")
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
         path="/index.html" if self.path=="/" else self.path
@@ -176,12 +331,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(file.read_bytes(),"text/plain; charset=utf-8")
         self.send_error(404)
     def do_POST(self):
-        if self.headers.get("Host")!=HOST or self.headers.get("Origin")!=URL or \
+        if not self.local_host() or self.headers.get("Origin")!="http://"+self.headers["Host"] or \
            self.headers.get_content_type()!="application/json":
             return self.send_error(403)
         try:
             action=self.path.removeprefix("/api/")
-            engine.require(action in ("open","save","run","symbol","pcell"),"잘못된 요청")
+            engine.require(action in ("open","save","run","symbol","pcell","rename","delete","restore"),"잘못된 요청")
             size=int(self.headers["Content-Length"])
             engine.require(0<size<=250000,"요청 크기 오류")
             body=json.loads(self.rfile.read(size))
@@ -202,7 +357,8 @@ if __name__=="__main__":
                     sys.exit(0)
         except OSError:
             pass
-    with ThreadingHTTPServer(("127.0.0.1",PORT),Handler) as server:
+    initialize()
+    with ThreadingHTTPServer((BIND,PORT),Handler) as server:
         print(f"Hongik IC Lab   {URL}   |   Ctrl+C to stop",flush=True)
         if "--open" in sys.argv:
             import subprocess

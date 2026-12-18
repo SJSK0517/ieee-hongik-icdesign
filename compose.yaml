@@ -1,0 +1,21 @@
+name: hongik-ic-lab
+services:
+  studio:
+    image: hongik-ic-lab:sky130a-0.1.0
+    platform: linux/amd64
+    pull_policy: never
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - student:/work
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=512m
+      - /home/ubuntu:uid=1000,gid=1000,mode=0700,size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  student:
+    name: hongik-ic-lab-student

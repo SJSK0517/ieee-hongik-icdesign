@@ -100,6 +100,8 @@ pre{padding:14px 20px;margin:0;line-height:1.65;font-size:13px;color:#cce4f7;whi
 dialog{border:none;border-radius:12px;max-width:550px;padding:24px;color:var(--ink)}
 dialog::backdrop{background:#06132299}
 #modal form{float:right}
+#projectExport{font-size:12px;color:#2463a6;text-decoration:none;padding:6px 9px}
+#projectExport:hover{text-decoration:underline}
 #cellDialog{width:400px;max-width:calc(100vw - 32px);box-shadow:0 16px 60px #07172942}
 #cellTitle{margin:0;font-size:19px}
 #cellDescription{margin:6px 0 18px;color:#52657b;word-break:keep-all;overflow-wrap:anywhere}
@@ -111,6 +113,12 @@ dialog::backdrop{background:#06132299}
 #discardWarning{display:flex;gap:6px;align-items:center;margin-top:15px;color:#95391c;font-size:13px}
 .cell-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:22px}
 .cell-actions button{padding:7px 16px}
+#cellTools{display:flex;justify-content:space-between;gap:3px;margin-bottom:9px}
+#cellTools button{padding:4px 2px;flex:auto;font-size:12px}
+#cellTools button:last-child{color:#52657b}
+#trashList{display:block;width:100%;margin-top:6px}
+#submitCell.remove-cell{background:#b3263b;color:white;border-color:#b3263b}
+@media(max-width:1150px){#cellTools button{font-size:11px}}
 h2{margin-top:0}
 @media(max-width:1200px){main{grid-template-columns:171px minmax(0,1fr) 222px}section.block{padding:12px}#library{padding-inline:6px}nav button{padding-inline:12px}#summary button{padding:12px 9px}#summary b{font-size:12px}.layer{font-size:11px}#pdk{display:none}#tools button{padding-inline:6px}}
 @media(max-height:740px){#summary{min-height:62px}#summary button{padding-block:8px}h4{margin-top:12px}section.block{padding-block:11px}}
