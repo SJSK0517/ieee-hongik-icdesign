@@ -99,7 +99,7 @@ export function makeIndex(rects){
 }
 
 function inspect(index,proposed,existing){
-  // Stored routes are already in the fixed index. During pointer tracking,
+  // Stored shapes are already in the fixed index. During pointer tracking,
   // only index the new sections and check those against both sets of shapes.
   const draft=existing&&makeIndex(proposed),seen=new Set(),issues=new Map();
   const record=(gap,near)=>{
@@ -130,9 +130,9 @@ export function spacingChecker(cell,layouts){
   for(const item of cell.placements||[]){
     for(const r of shapesOf(item,layouts).rects)context.push(r)
   }
-  const routes=paint(cell.paths||[],cell.vias||[]);
-  const index=makeIndex(context.concat(routes));
-  const existing=inspect(index,routes);
+  const shapes=context.concat(paint(cell.paths||[],cell.vias||[]));
+  const index=makeIndex(shapes);
+  const existing=inspect(index,shapes);
   const centres=new Set((cell.vias||[]).map(v=>[v.type,v.x,v.y].join()));
   return (paths=[],vias=[])=>{
     if(!paths.length&&!vias.length)return existing;

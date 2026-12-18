@@ -355,6 +355,82 @@ test('unrouted mirrored instance ports share schematic intent across transformed
   const internal=layoutNets({...c,pins:[]},layouts,symbols);
   assert.equal(internal.probe([route]).source.name,'X1.A');
   assert.deepEqual(internal.probe([route]).conflicts,[]);
+  const [air]=internal.flightLines();
+  assert.deepEqual([air.from.name,air.from.x,air.to.name,air.to.x],['X1.A',20,'X2.A',180]);
+  assert.deepEqual(layoutNets({...c,paths:[route]},layouts,symbols).flightLines(),[]);
+});
+
+test('flight lines link only disconnected schematic terminals and follow routing or removal',()=>{
+  const c=drawing('path_inv'),layouts={nmos:drawing('nmos'),pmos:drawing('pmos')};
+  const mos=sign=>({ports:[{name:'D',x:0,y:sign*90},{name:'G',x:-110,y:0},
+    {name:'B',x:110,y:0},{name:'S',x:0,y:-sign*90}]});
+  const symbols={nmos:mos(-1),pmos:mos(1)};
+  const links=cell=>layoutNets(cell,layouts,symbols).flightLines();
+  const before=JSON.stringify(c);
+  assert.deepEqual(links(c),[]);
+  assert.equal(links({...c,paths:[]}).length,8);
+  const rest=c.paths.filter((p,i)=>i!==4);
+  const open=links({...c,paths:rest});
+  assert.deepEqual(open.map(e=>[e.net.name,e.from.name,e.to.name]),
+    [['OUT','OUT','XN.D'],['OUT','OUT','XP.D']]);
+  const half={layer:'metal1',width:40,points:[[220,200],[220,400]]};
+  assert.equal(links({...c,paths:[...rest,half]}).length,1);
+  assert.equal(JSON.stringify(c),before);
+});
+
+test('multi-terminal flights use the nearest pair of pins on separate islands without cycles',()=>{
+  const symbols={pad:{ports:[{name:'A',x:0,y:0}]}};
+  const layouts={pad:{labels:[['A','metal1',0,0]],rects:[['metal1',-10,-10,10,10]]}};
+  const c={instances:[],placements:[],wires:[],rects:[['metal1',0,-10,500,10]]};
+  for(const [i,x] of [0,500,600,800].entries()){
+    const item={cell:'pad',name:'X'+i,y:0};
+    c.instances.push({...item,x:i*100});c.placements.push({...item,x});
+    if(i)c.wires.push([(i-1)*100,0,i*100,0]);
+  }
+  const graph=layoutNets(c,layouts,symbols);
+  assert.deepEqual(graph.flightLines().map(e=>[e.from.x,e.to.x]),[[500,600],[600,800]]);
+  assert.equal(graph.flightLines(),graph.flightLines());
+  assert.deepEqual(layoutNets({...c,wires:[]},layouts,symbols).flightLines(),[]);
+  assert.deepEqual(layoutNets({...c,instances:[]},layouts,symbols).flightLines(),[]);
+  assert.deepEqual(layoutNets({...c,placements:c.placements.slice(0,2)},layouts,symbols).flightLines(),[]);
+});
+
+test('a short across a continuous net must not cause a false flight or erase the conflict',()=>{
+  const symbols={pad:{ports:[{name:'T',x:0,y:0}]}};
+  const layouts={pad:{labels:[['T','metal1',0,0]],rects:[]}};
+  const c={instances:[{cell:'pad',name:'X1',x:100,y:0}],placements:[{cell:'pad',name:'X1',x:200,y:0}],
+    pins:[['CLK',0,0],['Q',100,100]],wires:[[0,0,100,0]],labels:[['CLK','metal1',0,0],['Q','metal1',100,100]],
+    rects:[['metal1',-10,-10,80,10],['metal1',120,-10,210,10]]};
+  assert.equal(layoutNets(c,layouts,symbols).flightLines().length,1);
+  c.rects.unshift(['metal1',80,-10,120,110]);
+  const g=layoutNets(c,layouts,symbols);
+  assert.deepEqual(g.flightLines(),[]);
+  assert(g.shorts.length);
+  for(const [name,...point] of c.labels)assert.equal(g.probe([],[],point).source.name,name);
+  assert.equal(g.probe([],[],['metal1',200,0]).source.name,'CLK');
+});
+
+test('a crossing between layers stays open until a via joins both pads, even at identical XY',()=>{
+  const symbols={pad:{ports:[{name:'T',x:0,y:0}]}};
+  const layouts={pad:{labels:[['T','metal2',0,0]],rects:[['metal2',-20,-100,20,100]]}};
+  const c={instances:[{cell:'pad',name:'X1',x:100,y:0}],placements:[{cell:'pad',name:'X1',x:0,y:0}],
+    pins:[['A',0,0]],wires:[[0,0,100,0]],labels:[['A','metal1',0,0]],rects:[['metal1',-100,-20,100,20]]};
+  const links=()=>layoutNets(c,layouts,symbols).flightLines();
+  assert.equal(links().length,1);
+  c.vias=[{type:'via1',x:0,y:0,rows:1,cols:1}];
+  assert.equal(links().length,0);
+  c.vias[0].type='via2';
+  assert.equal(links().length,1);
+});
+
+test('coincident schematic terminals work without a separate wire, unrelated placements stay out',()=>{
+  const item={cell:'pad',name:'X1',x:0,y:0},peer={...item,name:'X2'};
+  const symbols={pad:{ports:[{name:'P',x:0,y:0}]}};
+  const layouts={pad:{labels:[['P','metal1',0,0]],rects:[['metal1',-10,-10,10,10]]}};
+  const c={instances:[item,peer],placements:[item,{...peer,x:300},{...item,name:'X3',x:150}]};
+  const lines=layoutNets(c,layouts,symbols).flightLines();
+  assert.equal(lines.length,1);
+  assert.deepEqual([lines[0].from.name,lines[0].to.name],['X1.P','X2.P']);
 });
 
 test('MOS terminals keep gate, source and drain independent, including layoutName mappings',()=>{
@@ -365,6 +441,8 @@ test('MOS terminals keep gate, source and drain independent, including layoutNam
       pins:[['OUT',20,y],['IN',-20,0],['S',20,-y],['B',20,0]]};
     const g=layoutNets(c,layouts);
     assert.equal(g.shorts.length,0);
+    const [line]=layoutNets({...c,labels:[['OUT','metal1',500,300]]},layouts).flightLines();
+    assert.equal(line.to.name,'X1.D');assert.equal(line.net.name,'OUT');
     for(const [pin,...site] of layouts[kind].labels){
       const name={G:'IN',D:'OUT'}[pin]||pin;
       assert.equal(g.probe([],[],site).source.name,name);
@@ -390,6 +468,18 @@ test('live spacing uses exact edges, Euclidean corners, layer and wide-metal lim
   assert.equal(spacingGap(a,['metal1',100,100,160,160]).distance,0);
   assert.equal(spacingGap(a,['metal1',120,0,420,500]),undefined);
   assert.equal(spacingGap(a,['metal1',120,0,421,500]).min,28);
+});
+
+test('live spacing checks metal rectangles even without paths or vias, including inside a child',()=>{
+  const c=drawing('inv');
+  assert.deepEqual(spacingChecker(c)(),[]);
+  c.rects.push(['metal1',243,354,414,681]);
+  const [gap]=spacingChecker(c)();
+  assert.deepEqual([gap.layer,gap.distance,gap.min,gap.box],['metal1',5,14,[238,354,243,597]]);
+  const placed={rects:[],placements:[{cell:'inv',x:760,y:0}]};
+  assert.deepEqual(spacingChecker(placed,{inv:c})()[0].box,[998,354,1003,597]);
+  c.rects.at(-1)[1]=252;
+  assert.deepEqual(spacingChecker(c)(),[]);
 });
 
 test('live spacing tracks pads on both sides, array cuts and automatic via stacks',()=>{

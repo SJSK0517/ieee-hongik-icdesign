@@ -41,6 +41,7 @@ export function setup(state,actions){
  svg.addEventListener('pointerleave',()=>{
   if(!s.drag&&s.tool==='ruler'){rulerCursor=s.preview=null;drawRulers()}
   if(!s.drag&&['path','via'].includes(s.tool)){s.preview=null;drawRouting()}
+  if(!s.drag&&s.tool==='rect'){s.preview=null;draw()}
  });
  for(const event of ['keydown','keyup'])document.addEventListener(event,e=>{
   if(s.tool==='ruler'&&s.preview&&rulerCursor&&['Shift','Alt'].includes(e.key))trackRuler(rulerCursor,e)
@@ -285,14 +286,33 @@ function traceVias(vias,stored=false){
   .sort(([a],[b])=>order.indexOf(a.type)-order.indexOf(b.type))
   .map(([v,i])=>traceVia(v,i)).join('')
 }
-function spacingMarks(paths,vias){
+function boxBetween([x,y],[u,v]){
+ return [s.layer,Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)]
+}
+// Use one temporary cell for all overlays during a drag. On release or
+// cancel the cached checks for the committed cell are still independent.
+function layoutChecks(){
+ if(s.drag?.delta||s.drag?.next){
+  const cell={...s.cell};
+  for(const key of ['placements','rects','paths','vias','labels']){
+   cell[key]=(s.cell[key]||[]).map((a,i)=>translated(key,i,a))
+  }
+  return {cell}
+ }
+ if(s.drag?.type==='rect'&&s.preview){
+  const box=boxBetween(s.drag.start,s.preview);
+  if(box[1]<box[3]&&box[2]<box[4])return {cell:{...s.cell,rects:[...s.cell.rects,box]}}
+ }
+ return s
+}
+function spacingMarks(paths,vias,checks){
  const alert=$('spacingAlert');
- if(!s.liveDrc||s.drag?.delta||s.drag?.next){alert.hidden=true;return ''}
- s.checkSpacing??=spacingChecker(s.cell,s.layouts);
- const issues=s.checkSpacing(paths,vias).filter(i=>s.filters.visible(i.layer));
+ if(!s.liveDrc){alert.hidden=true;return ''}
+ checks.checkSpacing??=spacingChecker(checks.cell,s.layouts);
+ const issues=checks.checkSpacing(paths,vias).filter(i=>s.filters.visible(i.layer));
  alert.hidden=!issues.length;
  if(!issues.length)return '';
- const cursor=s.tool==='via'||s.tool==='path'?s.preview||s.route.last:null;
+ const cursor=checks!==s?s.preview:s.tool==='via'||s.tool==='path'?s.preview||s.route.last:null;
  let b='',nearest=Infinity,primary,count=0;
  for(const issue of issues){
   const {layer,box:[x,y,u,v]}=issue;
@@ -314,6 +334,43 @@ function spacingMarks(paths,vias){
  const msg=layer+'  '+actual+' < '+(min/100).toFixed(2)+' µm'+(count>1?'  외 '+(count-1)+'곳':'');
  if(alert.lastElementChild.textContent!==msg)alert.lastElementChild.textContent=msg;
  return b
+}
+function flightWires(checks){
+ const button=$('flightLines'),count=$('flightCount');
+ if(!s.flightLines){
+  button.title='회로도에 연결된 미배선 핀 표시 켜기';
+  return ''
+ }
+ const graph=checks.layoutNets??=layoutNets(checks.cell,s.layouts,s.symbols);
+ const links=graph.flightLines().filter(({from,to})=>s.filters.visible(from.layer)&&s.filters.visible(to.layer));
+ count.textContent=String(links.length);
+ count.classList.toggle('pending',links.length>0);
+ button.title=['표시 중인 미배선 연결 '+links.length+'개',
+  ...links.slice(0,10).map(({net,from,to})=>net.name+'  ·  '+from.name+' ↔ '+to.name),
+  ...(links.length>10?['외 '+(links.length-10)+'개']:[])].join('\n');
+ let b='';
+ for(const {net,from,to} of links){
+  const x=X(from.x),y=Y(from.y),u=X(to.x),v=Y(to.y);
+  const style='stroke-dasharray="6 5" stroke-linecap="round"';
+  const ring=(a,t,r)=>'<circle cx="'+a+'" cy="'+t+'" r="'+r+'" fill="none" stroke="#ffdb67" stroke-width="1.8"/>';
+  b+='<g data-flight="'+encodeURIComponent(net.name)+'">';
+  if(Math.hypot(x-u,y-v)<8){
+   b+=ring(x,y,6)+ring(x,y,10)
+  }else{
+   b+=line(x,y,u,v,'#101626',4,style)+line(x,y,u,v,'#ffdb67',1.8,style)+ring(x,y,6)+ring(u,v,6)
+  }
+  b+='</g>'
+ }
+ return '<g id="flightWires" pointer-events="none">'+b+'</g>'
+}
+function focusFlights(net){
+ const group=$('flightWires');
+ if(!group)return;
+ const name=net?encodeURIComponent(net.name):'';
+ if(group.dataset.focus===name)return;
+ group.dataset.focus=name;
+ const links=Array.from(group.children),matched=links.some(el=>el.dataset.flight===name);
+ for(const el of links)el.classList.toggle('dim',matched&&el.dataset.flight!==name)
 }
 function highlightNet(net){
  let pins='',outline='';
@@ -354,25 +411,26 @@ function shortMarks(conflicts){
  }
  return b
 }
-function netMarks(paths,vias){
+function netMarks(paths,vias,checks){
  const badge=$('activeNet'),glow=$('netGlow');
- const highlight=s.netHighlight&&(s.tool==='path'||s.tool==='via');
- if(!highlight&&!s.shortCheck||s.drag?.delta||s.drag?.next){
+ const highlight=s.netHighlight&&['path','via','rect'].includes(s.tool);
+ if(!highlight&&!s.shortCheck){
   badge.hidden=$('shortAlert').hidden=true;
   glow.replaceChildren();
   return ''
  }
- s.layoutNets??=layoutNets(s.cell,s.layouts,s.symbols);
- const hover=s.tool==='path'&&!s.route.started&&s.preview?[s.layer,...s.preview]:null;
- const {source,conflicts}=s.layoutNets.probe(paths,vias,hover);
+ const graph=checks.layoutNets??=layoutNets(checks.cell,s.layouts,s.symbols);
+ const point=s.tool==='rect'?s.drag?.start||s.preview:s.tool==='path'&&!s.route.started?s.preview:null;
+ const {source,conflicts}=graph.probe(paths,vias,point?[s.layer,...point]:null);
  badge.hidden=!highlight||!source;
+ focusFlights(badge.hidden?null:source);
  if(!badge.hidden)badge.lastElementChild.textContent=source.name;
  glow.innerHTML=badge.hidden?'':highlightNet(source);
  return shortMarks(s.shortCheck?conflicts:[])
 }
 // Mouse tracking replaces only this overlay. The preview and spacing check
 // share the same snapped endpoint, bend order, widths and auto-via stack.
-function drawRouting(){
+function drawRouting(checks=s){
  const overlay=$('routing');
  if(!layout()||!overlay)return;
  let b='',paths=[],vias=[];
@@ -392,9 +450,9 @@ function drawRouting(){
   b+=traceVia(vias[0]);
   if(s.pathSnap)b+=line(X(x)-9,Y(y),X(x)+9,Y(y),teal)+line(X(x),Y(y)-9,X(x),Y(y)+9,teal)
  }
- overlay.innerHTML=b+spacingMarks(paths,vias)+netMarks(paths,vias)
+ overlay.innerHTML=b+spacingMarks(paths,vias,checks)+netMarks(paths,vias,checks)
 }
-function physical(){
+function physical(checks){
  rulerBoxes=[];
  const c=s.cell;let b='';
  const items=(c.placements||[]).map((p,i)=>translated('placements',i,p));
@@ -420,6 +478,7 @@ function physical(){
  (c.paths||[]).forEach((p,i)=>b+=tracePath(translated('paths',i,p),i));
  b+=traceVias(c.vias||[],true);
  b+='<g id="netGlow" pointer-events="none"></g>';
+ b+=flightWires(checks);
  items.forEach((p,i)=>{
   if(chosen('placements',i)||s.levels===0||z.k>.56||s.tool==='path'||s.tool==='via'||(s.layouts[p.cell].mos&&z.k>=.38))b+=maskPorts(p)
  });
@@ -646,7 +705,8 @@ export function draw(){
  W=svg.clientWidth;H=svg.clientHeight;if(!W||!H)return;
  if(s.view==='wave'){svg.innerHTML=wavePlot();return}
  z=views[s.view];if(!z)fitCell();hits=[];
- let b=grid()+(layout()?physical():s.view==='symbol'?standalone():circuit());
+ const checks=layout()?layoutChecks():null;
+ let b=grid()+(layout()?physical(checks):s.view==='symbol'?standalone():circuit());
  if(s.drag?.type==='marquee' && s.preview){
   const [a,t]=s.drag.start,[u,v]=s.preview;
   b+=rect(Math.min(X(a),X(u)),Math.min(Y(t),Y(v)),Math.abs(X(a)-X(u)),Math.abs(Y(t)-Y(v)),teal,teal,'fill-opacity=".1" stroke-dasharray="5 4"')
@@ -663,7 +723,7 @@ export function draw(){
  }
  if(layout())b+='<g id="routing" pointer-events="none"></g><g id="rulers" pointer-events="none"></g>';
  $('scale').textContent=Math.round(z.k/z.base*100)+'%';svg.innerHTML=b;
- if(layout()){drawRouting();drawRulers()}
+ if(layout()){drawRouting(checks);drawRulers()}
 }
 function route([x,y],[u,v]){
  const [a,b]=s.reverse?[x,v]:[u,y];
@@ -916,7 +976,7 @@ function up(e){
    }else selection.push({key,i})
   },selection);
  }else if(d.type==='rect'&&x!==u&&y!==v){
-  ui.change(c=>c.rects.push([s.layer,Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)]),{key:'rects',i:s.cell.rects.length});
+  ui.change(c=>c.rects.push(boxBetween([x,y],[u,v])),{key:'rects',i:s.cell.rects.length});
   ui.tool('select')
  }else if(d.type==='move'&&s.selection.length){
   ui.change(c=>{

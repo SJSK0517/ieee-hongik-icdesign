@@ -59,6 +59,10 @@ nav .on{color:var(--blue);border-color:var(--blue)}
 #routingOptions button[aria-pressed="true"] i{background:#087968}
 #routingOptions button[aria-pressed="true"] i::after{left:14px}
 #routingOptions button:hover{border-color:#1b8796}
+#flightCount{display:inline-block;margin-left:5px;min-width:16px;padding:2px 4px;border-radius:5px;background:#cbeae4;color:#235d56;font:600 11px/1.2 var(--mono)}
+#flightCount.pending{background:#ffdf8e;color:#674315}
+#flightLines[aria-pressed="false"] #flightCount{visibility:hidden}
+#flightWires .dim{opacity:.28}
 #routeNotices{position:absolute;top:12px;left:12px;pointer-events:none;max-width:calc(100% - 24px);display:flex;gap:6px;flex-wrap:wrap}
 #routeNotices>div{padding:6px 10px;border:1px solid #ff687d;border-radius:6px;color:#fff2f3;background:#361527f5;box-shadow:0 2px 8px #050e1d66;overflow-wrap:anywhere}
 #routeNotices strong{font-size:12px;color:#ff94a3;margin-right:9px}
@@ -68,18 +72,25 @@ nav .on{color:var(--blue);border-color:var(--blue)}
 #routeNotices #shortAlert{background:#951932f5;border-color:#ff8a9c}
 #shortAlert strong{color:white}
 #routeNotices #shortAlert.uncertain{background:#673910f5;border-color:#ffb45a}
-@media(max-width:1270px){
+@media(max-width:1410px){
  #routingOptions button{padding:0 5px;font-size:11px}
  #routingOptions button i{width:20px;margin-left:4px}
  #routingOptions button[aria-pressed="true"] i::after{left:8px}
  nav:has(#routingOptions:not([hidden])) [data-view]{padding-inline:7px;font-size:13px}
  #undo,#redo{padding-inline:5px}
 }
-@media(max-width:1000px){
+@media(max-width:1170px){
  #workspace:has(#routingOptions:not([hidden])){grid-template-rows:78px auto minmax(0,1fr) 32px auto}
+ #workspace:has(#routingOptions:not([hidden])) #tools{min-height:42px}
  nav:has(#routingOptions:not([hidden])){flex-wrap:wrap;padding-inline:5px}
  nav:has(#routingOptions:not([hidden]))>button{height:40px}
  #routingOptions{order:1;width:100%;margin:0 0 4px;justify-content:center}
+}
+@media(max-width:820px){
+ #routingOptions{gap:3px}
+ #routingOptions button{padding-inline:4px}
+ #routingOptions button i{margin-left:3px}
+ #flightCount{margin-left:3px}
 }
 #tools,#board,#readout,#zoom{background:var(--dark);color:#d7e3f0}
 #tools{background:#192736;border-bottom:1px solid #334152;padding:0 12px;gap:5px;overflow:auto}
