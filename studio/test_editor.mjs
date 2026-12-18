@@ -9,6 +9,7 @@ import {
 import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath,PathDraft} from './ui/path.js';
 import {viaStack,viaRects,newVias,viaSnap,viaBounds,defaultVia,checkVia,defaultWidths,adjacentLayer,minWidths} from './ui/via.js';
 import {nets,mosCount} from './ui/symbols.js';
+import {spacingGap,spacingChecker} from './ui/spacing.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
   paste, removeItems, rename, resize, roleOf, splitWires
@@ -284,6 +285,66 @@ test('near-axis clicks avoid tiny jogs, Shift locks an axis and Alt preserves gr
   assert.deepEqual(pathPoint([98,27],[0,0],2,true),[98,0]);
   assert.deepEqual(pathPoint([101,51],[100,0],2,false,true),[101,51]);
   assert.deepEqual(pathPoint([102,6],[0,0],2),[102,6]);
+});
+
+test('live spacing uses exact edges, Euclidean corners, layer and wide-metal limits',()=>{
+  for(const [layer,min] of Object.entries({poly:21,locali:17,metal1:14,metal2:14,metal3:30,metal4:30,metal5:160,
+    polycont:17,viali:19,via1:6,via2:12,via3:8,via4:42})){
+    const a=[layer,-60,-60,0,0];
+    assert.equal(spacingGap(a,[layer,min,-60,200,0]),undefined);
+    const g=spacingGap(a,[layer,min-1,-60,200,0]);
+    assert.equal(g.distance,min-1);assert.equal(g.min,min);
+    assert.deepEqual(g.box,[0,-60,min-1,0]);
+  }
+  const a=['metal1',0,0,100,100];
+  assert.equal(spacingGap(a,['metal2',110,0,150,100]),undefined);
+  assert.equal(spacingGap(a,['metal1',110,110,150,160]),undefined);
+  assert.equal(spacingGap(a,['metal1',110,109,150,160]).distance,Math.sqrt(181));
+  assert.equal(spacingGap(a,['metal1',100,0,160,100]),undefined);
+  assert.equal(spacingGap(a,['metal1',85,45,160,100]),undefined);
+  assert.equal(spacingGap(a,['metal1',100,100,160,160]).distance,0);
+  assert.equal(spacingGap(a,['metal1',120,0,420,500]),undefined);
+  assert.equal(spacingGap(a,['metal1',120,0,421,500]).min,28);
+});
+
+test('live spacing tracks pads on both sides, array cuts and automatic via stacks',()=>{
+  const v={type:'via1',x:0,y:0,rows:1,cols:1};
+  const check=spacingChecker({rects:[['metal1',30,-50,100,50],['metal2',-50,35,50,65]]});
+  assert.deepEqual(check([], [v]).map(g=>[g.layer,g.distance]),[['metal1',8],['metal2',13]]);
+  const cuts=spacingChecker({rects:[],vias:[{...v,cols:2}]});
+  assert.deepEqual(cuts([], [v]),[]); // even array reused at its centre
+  assert.deepEqual(cuts([], [{...v,x:59}]),[]);
+  assert.deepEqual(cuts([], [{...v,x:58}]).map(g=>[g.layer,g.distance]),[['via1',5]]);
+  const stack=viaStack('metal1','metal5',[0,0]);
+  const m5=spacingChecker({rects:[['metal5',259,-100,500,100]]});
+  assert.equal(m5([],stack)[0].distance,159);
+  assert.deepEqual(m5([],stack.slice(0,-1)),[]);
+  assert.deepEqual(spacingChecker({rects:[]})([],stack),[]);
+});
+
+test('path preview includes bends, previous legs, saved paths and the open portions of gaps',()=>{
+  const wire={layer:'metal1',width:20,points:[[0,0],[300,0]]};
+  const check=spacingChecker({rects:[],paths:[wire]});
+  const parallel={...wire,points:[[0,30],[300,30]]};
+  assert.deepEqual(check([parallel])[0].box,[-10,10,310,20]);
+  assert.deepEqual(check([{...parallel,width:12}]),[]);
+  const bridge={...wire,points:[[100,0],[100,30]]};
+  assert.deepEqual(check([parallel,bridge]).map(g=>g.box),[[-10,10,90,20],[110,10,310,20]]);
+  const committed=spacingChecker({rects:[],paths:[wire,parallel]});
+  assert.equal(committed().length,1);
+  assert.deepEqual(committed([{...wire,points:[[0,15],[300,15]]}]),[]);
+  assert.equal(committed().length,1);
+  const loop={...wire,points:[[0,0],[300,0],[300,30],[0,30]]};
+  assert.deepEqual(spacingChecker({rects:[]})([loop])[0].box,[-10,10,290,20]);
+});
+
+test('spacing includes rotated child geometry, regardless of the displayed hierarchy depth',()=>{
+  const lib={leaf:{rects:[['metal3',0,0,300,60]]},
+    mid:{rects:[],placements:[{cell:'leaf',x:0,y:50,orient:'R90'}]}};
+  const check=spacingChecker({rects:[],placements:[{cell:'mid',x:100,y:0}]},lib);
+  const wire={layer:'metal3',width:31,points:[[140,100],[140,300]]};
+  assert.deepEqual(check([wire])[0].box,[100,85,125,316]);
+  assert.deepEqual(check([{...wire,layer:'metal4'}]),[]);
 });
 
 test('via stacks follow the SKY130A layer order in either direction',()=>{

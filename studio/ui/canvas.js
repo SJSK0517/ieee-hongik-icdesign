@@ -1,5 +1,6 @@
 import {mosLabel} from './mos.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
+import {spacingChecker} from './spacing.js';
 import {viaTypes,viaLayers,viaMasks,viaRects,viaBounds,viaSnap} from './via.js';
 import {frameLayer,itemLayer,atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
@@ -38,7 +39,7 @@ export function setup(state,actions){
  });
  svg.addEventListener('pointerleave',()=>{
   if(!s.drag&&s.tool==='ruler'){rulerCursor=s.preview=null;drawRulers()}
-  if(!s.drag&&['path','via'].includes(s.tool)){s.preview=null;draw()}
+  if(!s.drag&&['path','via'].includes(s.tool)){s.preview=null;drawRouting()}
  });
  for(const event of ['keydown','keyup'])document.addEventListener(event,e=>{
   if(s.tool==='ruler'&&s.preview&&rulerCursor&&['Shift','Alt'].includes(e.key))trackRuler(rulerCursor,e)
@@ -283,16 +284,59 @@ function traceVias(vias,stored=false){
   .sort(([a],[b])=>order.indexOf(a.type)-order.indexOf(b.type))
   .map(([v,i])=>traceVia(v,i)).join('')
 }
-function routePreview(){
- const draft=s.route,points=s.preview&&draft.started?extendPath(draft.points,s.preview,s.reverse):draft.points;
- const vias=draft.vias(s.layer);
- ui.routeStatus(points,vias.length);
- let b=draft.legs.map(p=>tracePath(p,-1,true)).join('');
- b+=tracePath({layer:s.layer,width:s.widths[s.layer],points},-1,true);
- if(s.filters.visible(s.layer))for(const [x,y] of draft.points)b+=rect(X(x)-3,Y(y)-3,6,6,amber,'#122132');
- b+=traceVias(vias);
- if(s.preview&&s.pathSnap)b+=rect(X(s.preview[0])-7,Y(s.preview[1])-7,14,14,'none',teal,'stroke-width="2"');
+function spacingMarks(paths,vias){
+ const alert=$('spacingAlert');
+ if(!s.liveDrc||s.drag?.delta||s.drag?.next){alert.hidden=true;return ''}
+ s.checkSpacing??=spacingChecker(s.cell,s.layouts);
+ const issues=s.checkSpacing(paths,vias).filter(i=>s.filters.visible(i.layer));
+ alert.hidden=!issues.length;
+ if(!issues.length)return '';
+ const cursor=s.tool==='via'||s.tool==='path'?s.preview||s.route.last:null;
+ let b='',nearest=Infinity,primary,count=0;
+ for(const issue of issues){
+  const {layer,box:[x,y,u,v]}=issue;
+  const w=Math.max(6,(u-x)*z.k),h=Math.max(6,(v-y)*z.k);
+  const a=X((x+u)/2)-w/2,t=Y((y+v)/2)-h/2;
+  if(a>W||a+w<0||t>H||t+h<0)continue;
+  count++;primary??=issue;
+  if(cursor){
+   const [px,py]=cursor,d=Math.hypot(px-clamp(px,x,u),py-clamp(py,y,v));
+   if(d<nearest){nearest=d;primary=issue}
+  }
+  b+=rect(a,t,w,h,'#ff3856','#4e0014','stroke-width="4" fill-opacity=".46"')+
+     rect(a,t,w,h,'none','#ff7389','stroke-width="2" data-spacing="'+layer+'"')
+ }
+ if(!primary){alert.hidden=true;return ''}
+ const {layer,distance,min}=primary;
+ // Avoid rounding a failing diagonal up to the displayed minimum.
+ const actual=Number.isInteger(distance)?(distance/100).toFixed(2):(Math.floor(distance*10)/1000).toFixed(3);
+ const msg=layer+'  '+actual+' < '+(min/100).toFixed(2)+' µm'+(count>1?'  외 '+(count-1)+'곳':'');
+ if(alert.lastElementChild.textContent!==msg)alert.lastElementChild.textContent=msg;
  return b
+}
+// Mouse tracking replaces only this overlay. The preview and spacing check
+// share the same snapped endpoint, bend order, widths and auto-via stack.
+function drawRouting(){
+ const overlay=$('routing');
+ if(!layout()||!overlay)return;
+ let b='',paths=[],vias=[];
+ if(s.tool==='path'){
+  const draft=s.route,points=s.preview&&draft.started?extendPath(draft.points,s.preview,s.reverse):draft.points;
+  paths=[...draft.legs,{layer:s.layer,width:s.widths[s.layer],points}];
+  vias=draft.vias(s.layer);
+  ui.routeStatus(points,vias.length);
+  b+=paths.map(p=>tracePath(p,-1,true)).join('');
+  if(s.filters.visible(s.layer))for(const [x,y] of draft.points)b+=rect(X(x)-3,Y(y)-3,6,6,amber,'#122132');
+  b+=traceVias(vias);
+  if(s.preview&&s.pathSnap)b+=rect(X(s.preview[0])-7,Y(s.preview[1])-7,14,14,'none',teal,'stroke-width="2"');
+  if(s.preview)b+=dot(X(s.preview[0]),Y(s.preview[1]),4,amber)
+ }else if(s.tool==='via'&&s.preview){
+  const [x,y]=s.preview;
+  vias=[{...s.via,x,y}];
+  b+=traceVia(vias[0]);
+  if(s.pathSnap)b+=line(X(x)-9,Y(y),X(x)+9,Y(y),teal)+line(X(x),Y(y)-9,X(x),Y(y)+9,teal)
+ }
+ overlay.innerHTML=b+spacingMarks(paths,vias)
 }
 function physical(){
  rulerBoxes=[];
@@ -335,12 +379,6 @@ function physical(){
   if(s.filters.selectable(p[1]))hit('labels',i,a+offset-w/2,t-10,a+offset+w/2,t+10);
   b+=rect(a+offset-w/2,t-10,w,20,'#101c30',col,'rx="3"')+text(a+offset,t+4,name,col,12,'middle')
  });
- if(s.tool==='path')b+=routePreview();
- if(s.tool==='via'&&s.preview){
-  const [x,y]=s.preview;
-  b+=traceVia({...s.via,x,y});
-  if(s.pathSnap)b+=line(X(x)-9,Y(y),X(x)+9,Y(y),teal)+line(X(x),Y(y)-9,X(x),Y(y)+9,teal)
- }
  const drag=s.drag;
  if(drag?.type==='rect'&&s.preview){
   const [x,y]=drag.start,[u,v]=s.preview;
@@ -563,12 +601,12 @@ export function draw(){
    b+=rect(X(x)-4,Y(y)-4,8,8,amber,'#09182b','rx="1"')
   }
  }
- if(s.preview&&!['pan','select','ruler','via'].includes(s.tool)){
+ if(s.preview&&!['pan','select','ruler','via','path'].includes(s.tool)){
   const [x,y]=s.preview;b+=dot(X(x),Y(y),4,amber)
  }
- if(layout())b+='<g id="rulers" pointer-events="none"></g>';
+ if(layout())b+='<g id="routing" pointer-events="none"></g><g id="rulers" pointer-events="none"></g>';
  $('scale').textContent=Math.round(z.k/z.base*100)+'%';svg.innerHTML=b;
- if(layout())drawRulers()
+ if(layout()){drawRouting();drawRulers()}
 }
 function route([x,y],[u,v]){
  const [a,b]=s.reverse?[x,v]:[u,y];
@@ -775,7 +813,8 @@ function move(e){
  }else if(!d&&['select','stretch'].includes(s.tool)){
   svg.style.cursor=cursorAt([px,py]);return
  }else if(s.tool==='pan'||same(p,s.preview))return;
- s.preview=p;draw()
+ s.preview=p;
+ if(!d&&(s.tool==='path'||s.tool==='via'))drawRouting();else draw()
 }
 function up(e){
  const d=s.drag;s.drag=null;

@@ -30,6 +30,16 @@ const s={filters:new LayerFilter(Object.keys(colors)),route:new PathDraft(),via:
   const list=Array.isArray(value)?value:value?[value]:[];
   this.selection=this.view==='layout'?this.filters.filterSelection(this.cell,list):list
  },step:0.01,log:'',files:[],results:{}};
+const drcPreference='hongik.layout.liveDrc';
+s.liveDrc=true;
+try{s.liveDrc=localStorage.getItem(drcPreference)!=='off'}catch{}
+$('liveDrc').onclick=()=>{
+ if(s.busy)return;
+ s.liveDrc=!s.liveDrc;
+ try{localStorage.setItem(drcPreference,s.liveDrc?'on':'off')}catch{}
+ $('liveDrc').setAttribute('aria-pressed',String(s.liveDrc));
+ $('canvas').focus();draw()
+};
 let notice,reportId=0;
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(notice);notice=setTimeout(()=>$('toast').hidden=true,4000)}
 function dirty(){return s.saved!==JSON.stringify(s.cell)}
@@ -40,6 +50,7 @@ async function api(action,data){
  const obj=await r.json();if(!r.ok)throw Error(obj.error);return obj
 }
 function apply(data,changed=false){
+ s.checkSpacing=null;
  // Old geometry can still be referenced by undo, redo and the clipboard.
  for(const [k,v] of Object.entries(s.layouts||{}))if(k.startsWith('_'))data.layouts[k]??=v;
  Object.assign(s,data);s.previewSymbol=null;s.symbolKey=null;s.saved=JSON.stringify(s.cell);
@@ -457,6 +468,7 @@ function run(mode){
 }
 function change(mutator,sel=s.selection,input=null){
  if(s.busy)return;
+ s.checkSpacing=null;
  const previous=JSON.stringify(s.cell);
  try{
   mutator(s.cell);
@@ -476,6 +488,7 @@ function change(mutator,sel=s.selection,input=null){
 }
 function undo(redo=false){
  const [from,to]=redo?[s.future,s.history]:[s.history,s.future];if(!from.length)return;
+ s.checkSpacing=null;
  to.push(JSON.stringify(s.cell));s.cell=JSON.parse(from.pop());s.sel=null;tool('select');waveReset();render()
 }
 function remove(){
@@ -651,6 +664,9 @@ function allowDrawing(name){
 function toolbar(){
  document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on',s.view===b.dataset.view));
  const layout=s.view==='layout',wave=s.view==='wave',report=s.view==='report';
+ $('liveDrc').hidden=!layout;
+ $('liveDrc').setAttribute('aria-pressed',String(s.liveDrc));
+ if(!layout)$('spacingAlert').hidden=true;
  $('report').hidden=!report;$('zoom').hidden=report;$('canvas').style.cursor=s.tool==='select'&&!wave?'default':s.tool==='pan'?'grab':'crosshair';
  $('pos').textContent='';$('hint').textContent=report?'결과 파일을 선택해 원본 로그와 넷리스트 확인':wave?hints.wave:hints[s.tool]||'캔버스를 클릭해 소자 추가';
  let t='';

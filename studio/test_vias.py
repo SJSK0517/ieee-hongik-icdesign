@@ -93,3 +93,26 @@ class Vias(unittest.TestCase):
                     cell=dict(self.inv,placements=[],paths=[path],labels=[])
                     result=engine.run(Path(tmp),cell,"drc","width",self.lib)
                     self.assertEqual(result["drc"]["count"]==0,delta==0,result["drc"])
+
+    def test_live_spacing_thresholds_match_magic(self):
+        # In each row place a pair exactly at the UI limit, then one grid unit closer.
+        rules=engine.VIA
+        for delta in (0,-1):
+            paths,vias=[],[]
+            for i,(layer,gap) in enumerate(rules["spacing"].items()):
+                w=max(60,rules["widths"][layer])
+                for y in (i*1000,i*1000+w+gap+delta):
+                    paths.append(dict(layer=layer,width=w,points=[[0,y],[500,y]]))
+            for i,(kind,cut) in enumerate(rules["geometry"].items()):
+                for x in (1500,1500+cut["paint"]+cut["spacing"]+delta):
+                    vias.append(dict(type=kind,x=x,y=i*1000,cols=1,rows=1))
+            cell=dict(self.inv,placements=[],labels=[],paths=paths,vias=vias)
+            with self.subTest(delta=delta),tempfile.TemporaryDirectory() as tmp:
+                drc=engine.run(Path(tmp),cell,"drc","spacing",self.lib)["drc"]
+                if not delta:
+                    self.assertEqual(drc["count"],0,drc)
+                else:
+                    rows={(x>1000,round(y/1000)) for issue in drc["issues"]
+                          for x,y,_,_ in [issue["box"]] if "spacing" in issue["reason"].lower()}
+                    self.assertEqual(rows,{(False,i) for i in range(len(rules["spacing"]))}|
+                                          {(True,i) for i in range(len(rules["geometry"]))},drc)
