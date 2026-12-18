@@ -99,7 +99,18 @@ pre{padding:14px 20px;margin:0;line-height:1.65;font-size:13px;color:#cce4f7;whi
 [hidden]{display:none!important}
 dialog{border:none;border-radius:12px;max-width:550px;padding:24px;color:var(--ink)}
 dialog::backdrop{background:#06132299}
-dialog form{float:right}
+#modal form{float:right}
+#cellDialog{width:400px;max-width:calc(100vw - 32px);box-shadow:0 16px 60px #07172942}
+#cellTitle{margin:0;font-size:19px}
+#cellDescription{margin:6px 0 18px;color:#52657b;word-break:keep-all;overflow-wrap:anywhere}
+#cellForm label[for="cellName"]{font-size:13px;font-weight:600}
+#cellName{display:block;width:100%;margin:6px 0 8px;padding:10px;font:15px var(--mono)}
+#cellHint{color:#607287;font-size:12px}
+#cellError:not(:empty){margin-top:8px;color:#b42335;font-size:13px}
+#cellName[aria-invalid="true"]{border-color:#bc3d50;outline-color:#bc3d50}
+#discardWarning{display:flex;gap:6px;align-items:center;margin-top:15px;color:#95391c;font-size:13px}
+.cell-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:22px}
+.cell-actions button{padding:7px 16px}
 h2{margin-top:0}
 @media(max-width:1200px){main{grid-template-columns:171px minmax(0,1fr) 222px}section.block{padding:12px}#library{padding-inline:6px}nav button{padding-inline:12px}#summary button{padding:12px 9px}#summary b{font-size:12px}.layer{font-size:11px}#pdk{display:none}#tools button{padding-inline:6px}}
 @media(max-height:740px){#summary{min-height:62px}#summary button{padding-block:8px}h4{margin-top:12px}section.block{padding-block:11px}}

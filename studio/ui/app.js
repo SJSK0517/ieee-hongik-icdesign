@@ -2,7 +2,7 @@ import {pathLayers,pathLength,compactPath,checkPath} from './path.js';
 import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} from './mos.js';
 import {matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
-import {instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
+import {cellNameError,suggestCellName,cellDraft,instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
 import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -43,13 +43,13 @@ function apply(data,changed=false){
   s.mode='tran';s.history=[];s.future=[];s.view='sch';s.log='';s.tool='select';s.sel=null;reset()}
  if(!s.files.includes(s.log))s.log=s.files.includes('compare.out')?'compare.out':s.files[0]||'';
 }
-async function wait(fn,msg='저장 중'){
+async function wait(fn,msg='저장 중',onError=toast){
  if(mosPending)await mosPending;
  if(s.busy)return;
  if($('mosError')?.textContent&&s.sel){toast('MOS 치수를 확인하거나 Esc로 선택을 해제하세요.');return}
  s.busy=true;$('progress').hidden=false;$('progress').textContent=msg;
  document.querySelectorAll('main,header').forEach(el=>el.inert=true);
- try{await fn()}catch(e){toast(e.message)}
+ try{await fn()}catch(e){onError(e.message)}
  finally{s.busy=false;$('progress').hidden=true;document.querySelectorAll('main,header').forEach(el=>el.inert=false);if(s.cell)render()}
 }
 function openCell(name,initialView,stack=[]){
@@ -61,13 +61,62 @@ function openCell(name,initialView,stack=[]){
   $('inspector').scrollTop=0
  },'셀 여는 중')
 }
-function copyCell(blank){
- const name=prompt(blank?'새 셀 이름':'복제할 셀 이름',blank?'cell1':s.name+'_copy');if(!name)return;
- if(blank&&dirty()&&!confirm('저장하지 않은 변경을 버릴까요?'))return;
- const cell=blank?{devices:[],pins:[],wires:[],labels:[],rects:[],test:{...s.cell.test,bench:"dc"}}:
-  {...s.cell,symbol:s.cell.symbol??{kind:currentSymbol().kind}};
- wait(async()=>{apply(await api('save',{name,cell}),true);s.stack=[]})
+const cellDialog=$('cellDialog'),cellName=$('cellName');
+function cellError(message=''){
+ $('cellError').textContent=message;
+ cellName.setAttribute('aria-invalid',String(!!message));
+ if(message)cellName.select()
 }
+async function startCell(blank){
+ if(mosPending)await mosPending;
+ if(!s.cell||s.busy||cellDialog.open)return;
+ if($('mosError')?.textContent&&s.sel){toast('MOS 치수를 확인하거나 Esc로 선택을 해제하세요.');return}
+ cellDialog.dataset.mode=blank?'new':'clone';
+ $('cellTitle').textContent=blank?'새 셀 만들기':'셀 복제';
+ $('cellDescription').textContent=blank?'빈 회로도와 레이아웃으로 시작합니다.':
+  s.name+'의 '+(dirty()?'저장하지 않은 변경을 포함한 ':'')+'회로도, 심볼, 레이아웃을 새 이름으로 저장합니다.';
+ $('submitCell').textContent=blank?'만들기':'복제하기';
+ $('discardWarning').hidden=!(blank&&dirty());
+ $('discardEdits').checked=false;
+ cellName.value=suggestCellName(s.cells,blank?'':s.name);
+ cellError();cellDialog.showModal();cellName.select()
+}
+cellName.addEventListener('input',()=>cellError());
+$('cancelCell').addEventListener('click',()=>cellDialog.close());
+cellDialog.addEventListener('cancel',e=>{if(s.busy)e.preventDefault()});
+$('cellForm').addEventListener('submit',async e=>{
+ e.preventDefault();
+ if(s.busy||!cellDialog.open)return;
+ const blank=cellDialog.dataset.mode==='new',name=cellName.value.trim();
+ const error=cellNameError(s.cells,name);
+ if(error){cellError(error);return}
+ if(blank&&dirty()&&!$('discardEdits').checked){
+  $('cellError').textContent='현재 편집 내용을 유지하려면 취소한 뒤 먼저 저장하세요.';
+  $('discardEdits').focus();return
+ }
+ const view=s.view,button=$('submitCell'),label=button.textContent;
+ cellName.readOnly=button.disabled=$('cancelCell').disabled=true;
+ button.textContent='저장 중';
+ try{
+  await wait(async()=>{
+   const cell=cellDraft(s.cell,blank,currentSymbol().kind);
+   // Omit the source revision so even a concurrent create cannot overwrite a cell.
+   apply(await api('save',{name,cell}),true);
+   s.stack=[];
+   if(view==='layout'||(!blank&&view==='symbol'))s.view=view;
+   $('inspector').scrollTop=0;
+   cellDialog.close()
+  },'셀 저장 중',cellError)
+ }finally{
+  button.textContent=label;
+  cellName.readOnly=button.disabled=$('cancelCell').disabled=false
+ }
+ if(!cellDialog.open){
+  $('cells').querySelector('.on')?.scrollIntoView({block:'nearest'});
+  $('canvas').focus();
+  toast(name+(blank?' 셀을 만들었습니다.':' 셀로 복제했습니다.'))
+ }
+});
 async function save(){
  if(!dirty())return;
  const used=parents();
@@ -725,7 +774,7 @@ document.addEventListener('click',async e=>{
  if(d.log)showReport(d.log);
  if(d.result==='sim')view('wave');if(d.result==='drc')view('layout');if(d.result==='lvs')showReport('compare.out');
  if(d.zoom)d.zoom==='fit'?fit():zoom(d.zoom==='in'?1.3:1/1.3);
- const fn={shrink:()=>grow(-1),grow:()=>grow(1),help:()=>$('modal').showModal(),new:()=>copyCell(true),clone:()=>copyCell(false),run:()=>run('all'),save:()=>wait(save),undo:()=>undo(),redo:()=>undo(true),remove};
+ const fn={shrink:()=>grow(-1),grow:()=>grow(1),help:()=>$('modal').showModal(),new:()=>startCell(true),clone:()=>startCell(false),run:()=>run('all'),save:()=>wait(save),undo:()=>undo(),redo:()=>undo(true),remove};
  if(el.id&&Object.hasOwn(fn,el.id))fn[el.id]()
 });
 document.addEventListener('focusout',e=>{
@@ -803,6 +852,10 @@ document.addEventListener('change',e=>{
  }
 });
 document.addEventListener('keydown',e=>{
+ if(cellDialog.open){
+  if((e.ctrlKey||e.metaKey)&&e.code==='KeyS')e.preventDefault();
+  return
+ }
  if(s.busy||!s.cell||$('modal').open)return;
  const k=/^Key[A-Z]$/.test(e.code)?e.code.slice(3).toLowerCase():e.key.toLowerCase();
  if(e.ctrlKey&&['s','enter'].includes(k)){e.preventDefault();e.target.blur();k==='s'?wait(save):run('all');return}

@@ -7,6 +7,25 @@ export const roles = {
 export const pinName = /^[a-z][a-z0-9_]{0,63}$/i;
 const sameName = (a,b) => a.toUpperCase() === b.toUpperCase();
 const match = (rows,name) => rows.find(r=>sameName(r[0],name));
+export function cellNameError(names,name) {
+  if(!name)return '셀 이름을 입력하세요.';
+  if(!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name))return '영문자로 시작하고 영문, 숫자, 밑줄만 사용해 32자 이내로 입력하세요.';
+  if(names.some(n=>sameName(n,name)))return '이미 사용 중인 셀 이름입니다. 다른 이름을 입력하세요.';
+  return '';
+}
+export function suggestCellName(names,source='') {
+  const used=new Set(names.map(n=>n.toLowerCase()));
+  for(let i=1;;i++){
+    const suffix=i===1?'_copy':'_copy'+i;
+    const name=source?source.slice(0,32-suffix.length)+suffix:'cell'+i;
+    if(!used.has(name.toLowerCase()))return name;
+  }
+}
+export function cellDraft(source,blank,kind) {
+  if(blank)return {devices:[],pins:[],wires:[],labels:[],rects:[],test:{...source.test,bench:'dc'}};
+  // Preserve inferred symbols such as the inverter when the new cell has a different name.
+  return structuredClone({...source,symbol:source.symbol??{kind}});
+}
 export function roleOf(pin,cell) {
   if(pin.length===4)return pin[1];
   const legacy = {IN:'pulse',OUT:'probe',B:cell.test.b===0?'low':'high',VDD:'power',VSS:'ground'};

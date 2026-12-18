@@ -9,7 +9,7 @@ import {
 import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath} from './ui/path.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {
-  canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
+  cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
   paste, removeItems, rename, resize, roleOf, splitWires
 } from './ui/edit.js';
 
@@ -332,4 +332,40 @@ test('linking a primitive MOS to a placement survives edits and is removed on co
   removeItems(c,[ref('placements',0)]);
   assert.equal(c.devices[0].layoutName,undefined);
   assert.deepEqual(mosParams(c.devices[0]),p)
+});
+
+test('cell names match the server rules and defaults avoid existing cells',()=>{
+  const names=['cell1','Cell2','nand2','NAND2_COPY'];
+  for(const name of ['','bad-name','A B','9bad','NAND2','a'.repeat(33)])assert.ok(cellNameError(names,name));
+  assert.equal(cellNameError(names,'Nand_2'),'');
+  assert.equal(suggestCellName(names),'cell3');
+  assert.equal(suggestCellName(names,'nand2'),'nand2_copy2');
+  const full='n'.repeat(32),first=suggestCellName([],full);
+  assert.equal(first.length,32);
+  assert.equal(cellNameError([first],suggestCellName([first],full)),'');
+});
+
+test('new cells start blank with independent DC test settings',()=>{
+  const source=drawing('finger_inv');
+  source.test.bench='dff';
+  const blank=cellDraft(source,true,'inv');
+  assert.deepEqual(blank,{devices:[],pins:[],wires:[],labels:[],rects:[],test:{...source.test,bench:'dc'}});
+  blank.test.load=100;
+  assert.notEqual(blank.test.load,source.test.load);
+  assert.equal(source.test.bench,'dff')
+});
+
+test('clones include current edits, hierarchical MOS parameters and implicit symbol kinds',()=>{
+  const source=drawing('finger_inv');
+  source.placements[1].params.nf=7;
+  const copy=cellDraft(source,false,'inv');
+  assert.deepEqual(copy,source);
+  copy.placements[1].params.nf=2;
+  copy.paths[0].points[0][0]+=100;
+  assert.equal(source.placements[1].params.nf,7);
+  assert.notDeepEqual(copy.paths,source.paths);
+  const inferred=cell();
+  delete inferred.symbol;
+  assert.deepEqual(cellDraft(inferred,false,'inv').symbol,{kind:'inv'});
+  assert.equal(inferred.symbol,undefined)
 });
