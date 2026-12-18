@@ -18,12 +18,14 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 - **이름 변경**은 상위 셀의 회로도와 레이아웃을 함께 갱신합니다. **삭제**한 셀은 **휴지통**에서 복원할 수 있습니다. **설계 셀 내보내기**로 저장된 셀 전체를 백업하세요.
 - 이 문서 아래의 예제 링크는 WSL용입니다. Docker에서는 포트 번호를 `8766`에서 `3000`으로 바꾸면 같은 예제가 열립니다.
 
+실행 파일 0.1.1은 기존 `sky130a-0.1.0` 이미지를 사용합니다. 0.1.0에서 Linux 모드 안내가 잘못 표시된 경우 두 BAT를 함께 업데이트하세요. Windows에서 명령 프롬프트로 `Start_Design_Environment.bat --no-browser`를 실행하면 브라우저를 열지 않고 준비 상태를 확인할 수 있습니다.
+
 ### 강사용 이미지와 오프라인 ZIP 만들기
 
 저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
 
 ```sh
-python3 docker/package.py ../Hongik-IC-Lab-0.1.0-windows-amd64.zip
+python3 docker/package.py ../Hongik-IC-Lab-0.1.1-windows-amd64.zip
 ```
 
 - 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.

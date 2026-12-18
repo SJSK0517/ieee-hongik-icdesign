@@ -1,4 +1,4 @@
-Hongik IC Lab 0.1.0 · SKY130A 실습용 시험판
+Hongik IC Lab 0.1.1 · SKY130A 실습용 시험판
 ===========================================
 
 처음 실행하기
@@ -34,6 +34,9 @@ Ubuntu 배포판, Python, Git, 개별 EDA 도구를 별도로 설치할 필요�
 시작되지 않을 때
 
 - ZIP 안에서 BAT만 실행하지 않았는지, Docker Desktop이 실행 중인지 확인하세요.
+- Docker CLI not found가 뜨면 Docker Desktop을 설치했는지 확인합니다. 기본 설치 경로는 자동으로 찾습니다.
+- Cannot reach the Docker engine이 뜨면 Docker Desktop이 실행을 마칠 때까지 기다린 뒤 다시 시도합니다.
+- The current Docker engine is windows가 뜨면 Docker Desktop에서 Linux 컨테이너로 전환합니다.
 - 다른 프로그램이 3000번 포트를 쓰는 경우 충돌할 수 있습니다.
 - 오류 창이 뜨면 창을 닫기 전에 화면을 캡처해 담당자에게 보여주세요.
 - 설치 파일의 출처 및 라이선스 정보는 NOTICES.md를 참고하세요.
