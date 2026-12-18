@@ -69,18 +69,56 @@ class Layout(unittest.TestCase):
         self.lib=server.catalog()
         self.top=self.lib["hier_dff"]
 
+    def test_metal1_ports(self):
+        for key in ("inv","tg","hier_latch","hier_dff"):
+            with self.subTest(cell=key):
+                cell=self.lib[key]
+                rects=list(engine.layout_rects(cell))
+                self.assertCountEqual([p[0] for p in cell["labels"]],[p[0] for p in cell["pins"]])
+                for pin,layer,x,y in cell["labels"]:
+                    self.assertEqual(layer,"metal1",pin)
+                    self.assertTrue(any(k==layer and l<x<r and b<y<t
+                                        for k,l,b,r,t in rects),pin)
+                if key in ("inv","tg"):
+                    self.assertFalse(any(k in ("metal2","via1") for k,*_ in rects))
+                    # Every diffusion, gate and body contact rises to M1 in the leaf.
+                    cuts={"ndiffc","pdiffc","polycont","psubdiffcont","nsubdiffcont"}
+                    self.assertCountEqual([r[1:] for r in rects if r[0] in cuts],
+                                          [r[1:] for r in rects if r[0]=="viali"])
+
+    def assert_metal1_export(self,work,cell):
+        # A port over a cut can be reclassified by Magic even if LVS passes.
+        mag=(work/"design.mag").read_text()
+        for name,_,x,y in cell["labels"]:
+            self.assertIn(f"rlabel metal1 {x} {y} {x} {y} 0 {name}\n",mag)
+
+    def test_leaf_gds_readback(self):
+        for key in ("inv","tg"):
+            with self.subTest(cell=key),tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as fresh:
+                cell=self.lib[key]
+                work=Path(tmp)
+                r=engine.run(work,cell,"lvs",key,self.lib)
+                self.assertEqual(r["drc"]["count"],0)
+                self.assertTrue(r["lvs"]["match"],r["lvs"])
+                self.assert_metal1_export(work,cell)
+                count,pins,lvs=readback(work,Path(fresh))
+                self.assertEqual(count,0)
+                self.assertEqual(pins,{p[0] for p in cell["pins"]})
+                self.assertTrue(lvs["match"],lvs)
+
     def test_physical_hierarchy(self):
         for key,model in build_layout.designs().items():
             with self.subTest(cell=key),tempfile.TemporaryDirectory() as tmp:
                 cell=self.lib[key]
                 self.assertEqual(cell,model)
-                self.assertTrue(all(box[0] in ("metal1","metal2","viali","via1") for box in cell["rects"]))
+                self.assertTrue(all(box[0] in ("metal1","metal2","via1") for box in cell["rects"]))
                 self.assertEqual({(p["cell"],p["name"]) for p in cell["placements"]},
                                  {(p["cell"],p["name"]) for p in cell["instances"]})
                 work=Path(tmp)
                 r=engine.run(work,cell,"all",key,self.lib)
                 self.assertEqual(r["drc"]["count"],0)
                 self.assertTrue(r["lvs"]["match"],r["lvs"])
+                self.assert_metal1_export(work,cell)
                 self.assertTrue(r["sim"]["check"]["passed"])
                 self.assertEqual([p["actual"] for p in r["sim"]["check"]["samples"][::3]],[1,0,1,1,0])
                 uses=gds_uses(work/"design.gds")
@@ -102,15 +140,16 @@ class Layout(unittest.TestCase):
                     self.assertTrue(lvs["match"],lvs)
 
     def test_interstage_open(self):
+        # Break the middle of the wire without leaving uncovered vias.
         self.top["rects"].remove(["metal2",2946,518,3414,562])
+        self.top["rects"].extend([["metal2",2946,518,3150,562],["metal2",3210,518,3414,562]])
         with tempfile.TemporaryDirectory() as tmp:
             r=engine.run(Path(tmp),self.top,"lvs","hier_dff",self.lib)
             self.assertEqual(r["drc"]["count"],0)
             self.assertFalse(r["lvs"]["match"])
 
     def test_clock_shorted_to_supply(self):
-        self.top["rects"].append(["metal1",53,283,97,992])
-        self.top["rects"].append(["via1",61,956,89,984])
+        self.top["rects"].append(["metal1",30,283,74,820])
         with tempfile.TemporaryDirectory() as tmp:
             r=engine.run(Path(tmp),self.top,"lvs","hier_dff",self.lib)
             self.assertFalse(r["lvs"]["match"])

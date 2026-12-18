@@ -58,7 +58,7 @@ test('copy preserves group offsets and does not alter source geometry',()=>{
   const clip=clipboard(c,[ref('rects',0),ref('rects',2),ref('labels',0)],'layout');
   const selection=paste(c,clip,500,100);
   assert.deepEqual(c.rects.at(-2),['nwell',520,445,820,945]);
-  assert.deepEqual(c.labels.at(-1),['IN_1','locali',552,405]);
+  assert.deepEqual(c.labels.at(-1),['IN_1','metal1',552,405]);
   removeItems(c,selection);
   assert.deepEqual(c,before);
 });
@@ -151,9 +151,13 @@ test('hierarchical layout shows routed geometry, transformed ports and child bou
   const [master,slave]=layouts.hier_dff.placements;
   assert.deepEqual(bounds(master,layouts),[600,21,3000,1320]);
   assert.deepEqual(bounds(slave,layouts),[3360,21,5760,1320]);
-  assert.deepEqual(portsOf(master,layouts).find(p=>p[0]==='D'),['D','metal2',632,540]);
+  assert.deepEqual(portsOf(master,layouts).find(p=>p[0]==='D'),['D','metal1',632,540]);
   const latch=layouts.hier_latch,fb=latch.placements[3];
-  assert.deepEqual(portsOf(fb,layouts)[0],['A','metal2',2176,540]);
+  assert.deepEqual(portsOf(fb,layouts)[0],['A','metal1',2176,540]);
+  const en=portsOf(fb,layouts).find(([pin])=>pin==='EN');
+  assert.deepEqual(en,['EN','metal1',2040,380]);
+  assert.deepEqual(pathPin([2039,380],2,[en],[],'metal1'),[2040,380]);
+  assert.equal(pathPin([2039,380],2,[en],[],'metal2'),null);
   assert.deepEqual(shapesOf(master,layouts,0),{rects:[],frames:[]});
   const shallow=shapesOf(master,layouts,1);
   assert.equal(shallow.rects.length,latch.rects.length);

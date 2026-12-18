@@ -45,12 +45,13 @@ class Flow(unittest.TestCase):
             c["wires"] += [[x+400,y,u+400,v] for x,y,u,v in c["wires"]]
             c["wires"] += [[260,y,600,y] for y in (-270,10)]
             c["rects"] += [[k,x+400,y,u+400,v] for k,x,y,u,v in c["rects"]]
+            # Only the well and the two power rails span both cells.
             c["rects"] += [[k,u,y,x+400,v] for k,x,y,u,v in c["rects"]
-                           if k in ("metal1","nwell") and x<400]
+                           if x<400 and (k=="nwell" or (k=="metal1" and y in (25,773)))]
             c["pins"] = [["A_1","pulse",60,-130],["Y_1","probe",300,-130],
                          ["A_2","low",460,-130],["Y_2","out",700,-130],
                          ["VPWR","power",200,-270],["VGND","ground",200,10]]
-            c["labels"] = [[n,"locali",x,305] for n,x in
+            c["labels"] = [[n,"metal1",x,305] for n,x in
                            [("A_1",52),("Y_1",278),("A_2",452),("Y_2",678)]]
             c["labels"] += [["VPWR","metal1",131,798],["VGND","metal1",130,50]]
         r=self.execute(mutate=pair)
@@ -75,7 +76,7 @@ class Flow(unittest.TestCase):
         self.assertIn("delta=",r["lvs"]["detail"])
 
     def test_wire_open(self):
-        r=self.execute(mode="lvs",mutate=lambda c:c["rects"].pop(16))
+        r=self.execute(mode="lvs",mutate=lambda c:c["rects"].remove(["viali",114,295,134,315]))
         self.assertFalse(r["lvs"]["match"])
 
     def test_floating_gate(self):

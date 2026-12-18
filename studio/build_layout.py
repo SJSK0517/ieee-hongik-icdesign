@@ -13,8 +13,8 @@ class Assembly:
     def place(self, name, cell, x, y=0, orient="R0"):
         self.cell["placements"].append(dict(name=name,cell=cell,x=x,y=y,orient=orient))
 
-    def port(self,name,layer,x,y):
-        self.cell["labels"].append([name,layer,x,y])
+    def port(self,name,x,y):
+        self.cell["labels"].append([name,"metal1",x,y])
 
     def box(self,layer,x,y,u,v):
         assert x<u and y<v
@@ -24,25 +24,32 @@ class Assembly:
         assert x==u or y==v
         self.box(layer,min(x,u)-half,min(y,v)-half,max(x,u)+half,max(y,v)+half)
 
-    def m2(self,x,u,y):
-        self.track("metal2",x,y,u,y)
+    def via(self,x,y):
+        self.track("via1",x,y,x,y,14)
 
-    def bridge(self,x,y,v):
-        self.track("metal1",x,y,x,v)
-        for row in (y,v):
-            self.track("via1",x,row,x,row,14)
+    def crossover(self,x,u,y):
+        """Run over other M1 nets, landing on M1 at both ends."""
+        self.track("metal2",x,y,u,y)
+        self.via(x,y)
+        self.via(u,y)
+
+    def edge_stub(self,y,right=None):
+        # Keep the label (32 units from the edge) off the via cut. Magic
+        # otherwise attaches it to via1 instead of the M1 pin on export.
+        if right is None:
+            self.track("metal1",22,y,60,y)
+        else:
+            self.track("metal1",right-60,y,right-22,y)
 
     def inverter(self, name, x):
         self.place(name,"inv",x)
-        # inv uses local-interconnect data ports. Land a viali inside each stub.
-        for offset in (75,270):
-            self.track("viali",x+offset,305,x+offset,305,10)
+        # Extend the shorter inverter's VDD rail to the common rail.
         self.track("metal1",x+170,798,x+170,1245)
 
     def supply(self,width):
         for name,y in (("VDD",1245),("VSS",50)):
             self.box("metal1",0,y-28,width,y+28)
-            self.port(name,"metal1",70,y)
+            self.port(name,70,y)
 
 
 def latch():
@@ -51,24 +58,30 @@ def latch():
     a.inverter("XA",760)
     a.inverter("XB",1320)
     a.place("XFB","tg",2200,orient="MY")
-    # D -> input TG -> XA -> XB -> Q. XFB feeds Q back to XA.
-    a.m2(22,224,540)
-    a.m2(494,1906,620)
-    a.track("metal1",835,305,835,620)
-    a.track("via1",835,620,835,620,14)
-    a.track("metal1",1030,305,1395,305)
-    a.track("metal1",1590,305,1590,540)
-    a.track("via1",1590,540,1590,540,14)
-    a.m2(1590,2378,540)
-    # Opposite controls for input and feedback. Expose both phases on both edges.
-    for x,pin,local,bus in ((140,224,380,180),(60,224,780,970),
-                            (2260,2176,380,970),(2340,2176,780,180)):
-        a.m2(x,pin,local)
-        a.bridge(x,local,bus)
-    for name,y in (("CLK",180),("CLKB",970)):
-        a.m2(22,2378,y)
+    # XIN.Y and mirrored XFB.Y share XA.IN. Connect XA.OUT to XB.IN on M1.
+    a.track("metal1",22,540,224,540)
+    a.crossover(494,1906,620)
+    a.track("metal1",812,305,812,620)
+    a.via(812,620)
+    a.track("metal1",1038,305,1372,305)
+    a.track("metal1",1598,305,1598,540)
+    a.crossover(1598,2176,540)
+    a.track("metal1",2176,540,2378,540)
+    # XIN gates run straight to their buses. Cross the feedback control
+    # phases in the channel between XB and the mirrored TG.
+    for gate,bus in ((380,180),(780,970)):
+        a.track("metal1",360,gate,360,bus)
+        a.via(360,bus)
+    for x,gate,bus in ((1800,380,970),(1720,780,180)):
+        a.crossover(x,2040,gate)
+        a.track("metal1",x,gate,x,bus)
+        a.via(x,bus)
+    for y in (180,970):
+        a.edge_stub(y)
+        a.edge_stub(y,right=2400)
+        a.crossover(60,2340,y)
     for name,x,y in (("D",32,540),("Q",2368,540),("CLK",32,180),("CLKB",32,970)):
-        a.port(name,"metal2",x,y)
+        a.port(name,x,y)
     a.supply(2400)
     return a.cell
 
@@ -82,29 +95,30 @@ def dff():
     a.place("XSLAVE","hier_latch",3360)
     a.inverter("XCLK",0)
     a.supply(5850)
-    a.m2(22,632,540)
-    a.m2(2968,3392,540)
-    a.m2(5728,5828,540)
-    # Leave XCLK.IN on M2 before crossing the inverter's local M1 VDD rail.
-    a.track("metal1",75,305,75,305)
-    a.track("via1",75,305,75,305,14)
-    a.m2(75,410,305)
-    a.bridge(410,305,970)
-    a.track("metal1",270,305,270,180)
-    a.track("via1",270,180,270,180,14)
-    a.m2(22,632,970)
-    a.m2(270,632,180)
-    # Exchange the two phases between the master and slave on M1 / M2.
-    a.m2(2968,3180,180)
-    a.bridge(3180,180,970)
-    a.m2(3180,3392,970)
-    a.m2(2968,3090,970)
-    a.bridge(3090,970,700)
-    a.m2(3090,3270,700)
-    a.bridge(3270,700,180)
-    a.m2(3270,3392,180)
+    a.edge_stub(540)
+    a.crossover(60,632,540)
+    a.crossover(2968,3392,540)
+    a.track("metal1",5728,540,5828,540)
+    # Cross the inverter's M1 VDD riser on M2. One M1 bridge feeds both
+    # XCLK.IN and the master's CLKB. XCLK.OUT drives CLK directly on M1.
+    a.edge_stub(970)
+    a.crossover(60,500,970)
+    a.crossover(52,500,305)
+    a.box("metal1",478,287,522,996)  # Hand-placed clock strap, centred at x=500.
+    a.track("metal1",500,970,632,970)
+    a.track("metal1",278,305,278,180)
+    a.track("metal1",278,180,632,180)
+    # Swap clock phases between stages with a single M2 crossover.
+    a.track("metal1",2968,180,3180,180)
+    a.track("metal1",3180,180,3180,970)
+    a.track("metal1",3180,970,3392,970)
+    a.track("metal1",2968,970,3090,970)
+    a.track("metal1",3090,970,3090,700)
+    a.crossover(3090,3270,700)
+    a.track("metal1",3270,700,3270,180)
+    a.track("metal1",3270,180,3392,180)
     for name,x,y in (("D",32,540),("Q",5818,540),("CLK",32,970)):
-        a.port(name,"metal2",x,y)
+        a.port(name,x,y)
     return a.cell
 
 

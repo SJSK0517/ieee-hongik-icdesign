@@ -129,7 +129,8 @@ def schematic(kind,cols):
     return devices,segments,pins
 
 def layout(kind,cols,inv_width=200):
-    # Units are 10 nm. Vertical M1 links meet horizontal M2 tracks at via1.
+    # Units are 10 nm. The standalone TG stops at M1. In the flat arrays
+    # vertical M1 links meet horizontal M2 tracks at via1.
     # Two copies of each phase flank the data tracks; the clock inverter
     # joins them. This allows TG pairs to alternate transparent phases.
     rects=[]
@@ -188,11 +189,24 @@ def layout(kind,cols,inv_width=200):
             contact("polycont",x,g)
             for col in (a,b):
                 contact(diff+"c",col,mid)
-            if src is None:
+            if kind=="tg":
+                # Keep the gate between the two data straps. The parent
+                # decides where to switch layers to cross a data strap.
+                row=level[gate_net,"p" if p else "n"]
+                m1(x,g,row)
+                pins[gate_net]=("metal1",x,row)
+            elif src is None:
                 m1(a,mid,bulk)
             else:
                 m1(x,g,via(x,gate_net,"p" if p else "n"))
         m1(b,185,top+wp//2)
+        if kind=="tg":
+            m1(a,185,top+wp//2)
+            for net,left,right,pin in ((src,0,a+22,24),(dst,b-22,width,width-26)):
+                row=level[net,"data"]
+                box("metal1",left,row-22,right,row+22)
+                pins[net]=("metal1",pin,row)
+            continue
         if src is None:
             m1(x,300,top-65)
         else:

@@ -57,13 +57,15 @@ class CellManagement(unittest.TestCase):
             self.assertNotIn("cells/finger_inv.json",backup.namelist())
             self.assertEqual(json.loads(backup.read("cells/inv.json")),self.fetch("inv")["cell"])
             self.assertTrue(all(n.startswith("cells/") and ".trash" not in n for n in backup.namelist()))
-        saved=after["trash"][0]
+        # A working library can already contain unrelated deleted cells.
+        saved,=[item for item in after["trash"] if item not in original["trash"]]
+        self.assertEqual(saved["name"],"finger_inv")
         with self.assertRaises(ValueError):
             server.process("restore",dict(saved,id="../invalid"))
         restored=server.process("restore",saved)
         self.assertEqual(original["cell"],restored["cell"])
         self.assertEqual((folder/"test.cir").read_text(),"sample")
-        self.assertEqual(restored["trash"],[])
+        self.assertEqual(restored["trash"],original["trash"])
 
     def test_conflicts_and_referenced_cells(self):
         state=self.fetch("inv")
