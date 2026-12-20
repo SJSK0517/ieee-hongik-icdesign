@@ -16,35 +16,46 @@ function schematicPorts(cell,symbols){
   const c={wires:[],pins:[],instances:[],devices:[],test:{},...cell};
   const graph=nets(c,symbols),signals=new Map(),ports=new Map();
   const labels=new Map(c.pins.map(p=>[upper(p[0]),named(graph.label(...p.slice(-2)))]));
-  const ends=[];
-  function register(item,pins){
+  const ends=[],schematic=new Map();
+  function describe(signal){
+    if(!schematic.has(signal.id))schematic.set(signal.id,{...signal,wires:[],pins:[],ends:[]});
+    return schematic.get(signal.id)
+  }
+  function register(item,pins,ref=item.name){
     const table=new Map();
     for(const {name,x,y} of pins){
       const id=graph.key(x,y);
-      if(!signals.has(id))signals.set(id,{id:'wire:'+id,name:item.name+'.'+name,count:0});
+      if(!signals.has(id))signals.set(id,{id:'wire:'+id,name:ref+'.'+name,count:0});
       const signal=signals.get(id);
       signal.count++;
-      ends.push({table,name,x,y,signal})
+      ends.push({table,name,x,y,signal,ref})
     }
-    ports.set(upper(item.name),{cell:item.cell,table})
+    if(item.name)ports.set(upper(item.name),{cell:item.cell,table})
   }
   for(const item of c.instances)register(item,instancePins(item,symbols));
-  for(const d of c.devices)if(d.layoutName){
+  for(const [i,d] of c.devices.entries()){
     const order=d.kind==='pmos'?'GBSD':'GBDS';
     register({name:d.layoutName,cell:d.kind},
-      terminals('devices',d).map(([x,y],i)=>({name:order[i],x,y})))
+      terminals('devices',d).map(([x,y],i)=>({name:order[i],x,y})),d.layoutName||'M'+(i+1))
   }
+  c.pins.forEach(([name],i)=>describe(labels.get(upper(name))).pins.push(i));
   // Two schematic terminals may coincide without a separate wire segment.
-  for(const {table,name,x,y,signal} of ends){
+  for(const {table,name,x,y,signal,ref} of ends){
     const pin=graph.label(x,y);
     if(pin)table.set(upper(name),named(pin));
     else if(graph.wired(x,y)||signal.count>1)table.set(upper(name),signal)
+    if(table.has(upper(name)))describe(table.get(upper(name))).ends.push({name:ref+'.'+name,x,y})
   }
+  c.wires.forEach(([x,y],i)=>{
+    const key=graph.key(x,y),pin=graph.label(x,y);
+    const signal=pin?named(pin):signals.get(key)||{id:'wire:'+key,name:'W'+(i+1)};
+    describe(signal).wires.push(i)
+  });
   function portSignal(item,pin){
     const peer=ports.get(upper(item.name));
     if(peer?.cell===item.cell)return peer.table.get(upper(pin))
   }
-  return {portSignal,labels}
+  return {portSignal,labels,schematic}
 }
 
 // Edge-sharing metal conducts. A single corner is a spacing issue. A zero
@@ -128,8 +139,8 @@ function buildFlights(terminals){
 }
 
 export function layoutNets(cell,layouts={},symbols={}){
-  const {portSignal,labels}=schematicPorts(cell,symbols),targets=[];
-  const rows=[],owners=new Map(),nodes=[],shorts=[],shortContacts=[];
+  const {portSignal,labels,schematic}=schematicPorts(cell,symbols),targets=[];
+  const rows=[],owners=new Map(),nodes=[],shorts=[],shortContacts=[],drawn=new Map();
   function add(r,depth=0,signal=null,hint='',start=null){
     const layers=conductors(r[0]);
     if(!layers.length)return;
@@ -160,9 +171,19 @@ export function layoutNets(cell,layouts={},symbols={}){
     const {rects}=shapesOf(item,layouts,16,depths);
     rects.forEach((r,i)=>add(r,depths[i]))
   }
-  for(const r of cell.rects||[])add(r);
-  for(const p of cell.paths||[])pathRects(p).forEach((r,i)=>add(r,0,null,'',p.points[i]));
-  for(const v of cell.vias||[])for(const r of viaRects(v))add(r);
+  for(const [i,r] of (cell.rects||[]).entries())drawn.set('rects:'+i,add(r));
+  for(const [i,p] of (cell.paths||[]).entries()){
+    pathRects(p).forEach((r,j)=>{
+      const node=add(r,0,null,'',p.points[j]);
+      if(!j)drawn.set('paths:'+i,node)
+    })
+  }
+  for(const [i,v] of (cell.vias||[]).entries()){
+    viaRects(v).forEach((r,j)=>{
+      const node=add(r);
+      if(!j)drawn.set('vias:'+i,node)
+    })
+  }
 
   const index=makeIndex(rows),seen=new Set();
   for(const a of rows){
@@ -184,6 +205,7 @@ export function layoutNets(cell,layouts={},symbols={}){
     seen.add(a)
   }
   const groups=new Map();
+  for(const [id,signal] of schematic)groups.set(id,{...signal,shapes:[],logical:true});
   let anonymous=0;
   for(const node of nodes){
     const r=root(node);
@@ -192,13 +214,14 @@ export function layoutNets(cell,layouts={},symbols={}){
       r.signal={id:'island:'+number,name:r.hint||'미지정 '+number,uncertain:true}
     }
     const {id}=r.signal;
-    if(!groups.has(id))groups.set(id,{...r.signal,shapes:[]});
+    if(!groups.has(id))groups.set(id,{...r.signal,shapes:[],wires:[],pins:[],ends:[]});
     node.net=groups.get(id);
     node.net.shapes.push({rect:node.r,depth:node.depth})
   }
   // The probe keeps distinct net names on either side of a short. Flight
   // lines use physical continuity, so a short cannot create a false open.
   for(const [a,b] of shortContacts)join(root(a),root(b));
+  for(const [ref,node] of drawn)drawn.set(ref,node?.net);
 
   // In a draft, prefer the exact start point. When starting in empty space
   // use the first net reached along the path, independent of library order.
@@ -245,5 +268,5 @@ export function layoutNets(cell,layouts={},symbols={}){
     return {source,conflicts:conflicts.concat(shorts)}
   }
   let flights;
-  return {probe,shorts,flightLines:()=>flights??=buildFlights(targets)}
+  return {probe,shorts,groups,drawn,flightLines:()=>flights??=buildFlights(targets)}
 }

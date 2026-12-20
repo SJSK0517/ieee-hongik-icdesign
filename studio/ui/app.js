@@ -6,6 +6,7 @@ import {LayerFilter,frameLayer,matrices,retuneMOS,bounds,canUse,unplaced,atCorne
 import {kinds,sides,mosCount,nets} from './symbols.js';
 import {cellUsers,cellNameError,suggestCellName,cellDraft,instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
 import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
+import {browserFor,markColors,toggleMarks} from './probe.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const titles={sim:'시뮬레이션',drc:'DRC',lvs:'LVS'};
@@ -17,6 +18,7 @@ const description={
 };
 const engines={sim:'ngspice',drc:'Magic',lvs:'Netgen'};
 const hints={path:'클릭 후 PgUp/PgDn 층 전환 · 자동 Via · Space 꺾기 · Enter 완료 · Backspace 취소',
+ mark:'넷 · 소자 클릭　Shift 추가/해제　Alt 겹침 전환　Esc 지우기　F 맞춤',
  via:'클릭으로 Via 연속 배치 · Alt 그리드만 사용 · Esc 종료',
  ruler:'Shift 수평·수직 · Alt 그리드 · Delete 최근 삭제 · Shift+K 전체 지우기 · Esc 종료',
  instance:'셀 선택 후 클릭으로 배치 · Esc 취소',select:'Shift 다중 선택 · 빈 곳 드래그 영역 선택 · C 복사 · S 늘이기',
@@ -25,6 +27,7 @@ const hints={path:'클릭 후 PgUp/PgDn 층 전환 · 자동 Via · Space 꺾기
  wire:'시작점과 끝점 클릭 · Space 꺾기 · Esc 종료',rect:'드래그로 사각형 그리기 · 0.01 µm 단위',pin:'원하는 위치를 클릭해 핀 추가',
  label:'선택한 레이어 위를 클릭해 포트 추가',wave:'휠 확대 · 클릭 기준선 고정 · 더블클릭 초기화'};
 const s={filters:new LayerFilter(Object.keys(colors)),route:new PathDraft(),via:{type:'via1',rows:1,cols:1},
+ probing:false,marks:[],tab:'nets',
  widths:{...defaultWidths},levels:16,orient:'R0',source:'',stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
  set sel(value){
   const list=Array.isArray(value)?value:value?[value]:[];
@@ -58,6 +61,7 @@ function apply(data,changed=false){
  for(const [k,v] of Object.entries(s.layouts||{}))if(k.startsWith('_'))data.layouts[k]??=v;
  Object.assign(s,data);s.previewSymbol=null;s.symbolKey=null;s.saved=JSON.stringify(s.cell);
  if(changed){
+  s.probing=false;s.browser=null;s.marks=[];s.tab='nets';$('findConnection').value='';
   if(!measurements.has(s.name))measurements.set(s.name,[]);
   s.rulers=measurements.get(s.name);
   s.mosDraft=null;s.deviceIndex=null;s.route=new PathDraft();
@@ -79,6 +83,7 @@ function openCell(name,initialView,stack=[]){
   apply(await api('open',{name,fallback:!s.cell}),true);s.stack=stack;
   if(initialView==='wave'&&s.results.sim?.tran)s.view='wave';
   if(['symbol','layout'].includes(initialView))s.view=initialView;
+  if(initialView==='probe'){s.probing=true;s.view='layout';s.tool='mark'}
   $('inspector').scrollTop=0
  },'셀 여는 중')
 }
@@ -229,7 +234,8 @@ function descend(i){
   selected({key:uses(),i});$('inspector').scrollTop=0;
   $('mosEditor').querySelector('input').select();return
  }
- openCell(item.cell,s.view,[...s.stack,{name:s.name,instance:item.name,view:s.view}])
+ const target=s.probing?'probe':s.view;
+ openCell(item.cell,target,[...s.stack,{name:s.name,instance:item.name,view:target}])
 }
 function ascend(index){
  if(!s.stack.length)return;
@@ -478,6 +484,8 @@ function change(mutator,sel=s.selection,input=null){
   s.sel=sel;
  }catch(e){s.cell=JSON.parse(previous);toast(e.message);render();return}
  if(previous!==JSON.stringify(s.cell)){
+  // Island numbers and unnamed wire coordinates are local to the old drawing.
+  s.marks=s.marks.filter(id=>!id.startsWith('island:')&&(!id.startsWith('wire:')||isLayout()));
   if(!input?.editing)s.history.push(previous);
   if(input)input.editing=true;
   if(s.history.length>100)s.history.shift();s.future=[];
@@ -485,22 +493,30 @@ function change(mutator,sel=s.selection,input=null){
  }
  if(!input){render();return}
  // Preserve number input focus and cursor while updating all calculated values.
- library();summary();draw();
+ library();summary();showMarks();draw();
  if($('placementData'))$('placementData').innerHTML=placementData(s.cell.placements[s.sel.i],selectionActions);
  for(const el of document.querySelectorAll('#inspector .badge,#inspector .issue'))el.closest('section').hidden=dirty()
 }
 function undo(redo=false){
  const [from,to]=redo?[s.future,s.history]:[s.history,s.future];if(!from.length)return;
  s.checkSpacing=s.layoutNets=null;
- to.push(JSON.stringify(s.cell));s.cell=JSON.parse(from.pop());s.sel=null;tool('select');waveReset();render()
+ to.push(JSON.stringify(s.cell));s.cell=JSON.parse(from.pop());s.sel=null;s.marks=[];
+ tool(s.tool==='mark'?'mark':'select');waveReset();render()
 }
 function remove(){
  if(s.selection.length)change(c=>removeItems(c,s.selection),null)
 }
 function view(v){
- s.view=v;s.sel=null;$('inspector').scrollTop=0;tool('select')
+ if(v==='probe'&&s.tool==='path'&&s.route.started){
+  s.probing=true;render();return
+ }
+ s.probing=v==='probe';
+ s.view=s.probing?'layout':v;s.sel=null;$('inspector').scrollTop=0;tool(s.probing?'mark':'select')
 }
 function tool(mode){
+ if(mode==='mark'&&s.tool==='path'&&s.route.started){
+  toast('Enter로 배선을 마치거나 Esc로 취소한 뒤 M을 누르세요.');return
+ }
  s.tool=mode;s.start=null;s.preview=null;s.drag=null;s.reverse=false;
  if(!['select','stretch'].includes(mode))s.sel=null;
  s.route=new PathDraft();s.pathSnap=false;s.mosDraft=null;s.deviceIndex=null;
@@ -526,7 +542,14 @@ function tool(mode){
  }
  render()
 }
-function selected(sel){s.sel=sel;render();if($('mosEditor'))$('inspector').scrollTop=0}
+function selected(sel){
+ s.sel=sel;
+ if(s.probing&&s.tool==='select'){
+  const model=browserFor(s);
+  s.marks=[...new Set(s.selection.map(a=>model.ref(a.key,a.i)?.id).filter(Boolean))]
+ }
+ render();if($('mosEditor'))$('inspector').scrollTop=0
+}
 function copy(place){
  if(!s.selection.length){tool('copy');return}
  s.clip=clipboard(s.cell,s.selection,s.view);
@@ -618,7 +641,7 @@ layerRows.innerHTML=filters.names.map(name=>{
  return '<div class="layer-row">'+layer+control('hidden','표시')+control('unselectable','선택 허용')+'</div>'
 }).join('');
 function layerPanel(){
- $('layers').hidden=!isLayout();
+ $('layers').hidden=!isLayout()||s.tool==='mark';
  if(!isLayout())return;
  for(const btn of layerRows.querySelectorAll('[data-layer]')){
   const active=(s.tool==='via'?s.via.type:s.layer)===btn.dataset.layer;
@@ -665,7 +688,10 @@ function allowDrawing(name){
  return false
 }
 function toolbar(){
- document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on',s.view===b.dataset.view));
+ document.querySelectorAll('nav [data-view]').forEach(b=>b.classList.toggle('on',(s.probing?'probe':s.view)===b.dataset.view));
+ $('board').classList.toggle('split',s.probing);
+ $('schematicPane').hidden=$('layoutTitle').hidden=!s.probing;
+ if(!s.probing)$('peer').replaceChildren();
  const layout=s.view==='layout',wave=s.view==='wave',report=s.view==='report';
  $('routingOptions').hidden=$('routeNotices').hidden=!layout;
  $('report').hidden=!report;$('zoom').hidden=report;$('canvas').style.cursor=s.tool==='select'&&!wave?'default':s.tool==='pan'?'grab':'crosshair';
@@ -690,7 +716,10 @@ function toolbar(){
   }else t=btn('tran','과도 해석',s.mode==='tran')+btn('dc','DC 스윕',s.mode==='dc')+'<div class="space"></div><b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>　<b style="color:#ffbd68">━ '+esc(signalName('probe'))+'</b>'
  }else{
   const list=layout?{select:'선택',pan:'이동',ruler:'Ruler K',path:'Path P',via:'Via O',instance:'인스턴스 I',rect:'사각형',label:'포트'}:{select:'선택',pan:'이동',instance:'인스턴스 I',wire:'배선 W',pmos:'PMOS',nmos:'NMOS',pin:'핀'};
-  for(const [k,v] of Object.entries(list))t+=btn(k,v,s.tool===k);
+  for(const [k,v] of Object.entries(list)){
+   t+=btn(k,v,s.tool===k);
+   if(k==='select')t+=btn('mark','Mark Net M',s.tool==='mark')
+  }
   t+='<span class="separator"></span>'+btn('copy','복사 C',['copy','paste'].includes(s.tool))+btn('stretch','늘이기 S',s.tool==='stretch');
   if(s.clip?.view===s.view)t+=btn('paste','붙여넣기',s.tool==='paste');
   if(layout){
@@ -878,7 +907,120 @@ function checkedWave(check){
   '<div class="edge-row titles"><span>↑ ns</span><span>입력</span><span>출력</span><span>유지</span></div>'+values+
   note('행 클릭으로 확대 · 출력은 ↑ 후 0.9 ns 부근, 유지는 3 ns 후의 값입니다.')+timing+'<div id="sample"></div>')
 }
+const categories={nets:'넷',parts:'소자',opens:'미배선',missing:'미배치',shorts:'Short'};
+let connectionChoices=[];
+function mark(id,extend=false,fromList=false){
+ const model=browserFor(s);
+ s.marks=toggleMarks(s.marks,id,extend);
+ if(s.tool==='mark'){
+  if(id&&!fromList){
+   s.tab=model.items.get(id)?.kind?'parts':'nets';
+   $('findConnection').value=''
+  }
+  connectionRows();
+  if(!fromList&&id)$('connectionList').querySelector('[aria-current="true"]')?.scrollIntoView({block:'nearest'})
+ }
+ showMarks();draw()
+}
+function showMarks(){
+ const bar=$('marks');
+ bar.hidden=!s.marks.length||!['sch','layout'].includes(s.view);
+ if(bar.hidden){bar.replaceChildren();return}
+ const model=browserFor(s);
+ bar.hidden=!s.marks.length;
+ bar.innerHTML=s.marks.map((id,i)=>'<button data-unmark="'+i+'" title="강조 해제" style="--signal:'+markColors[i%markColors.length]+'">'+
+  esc(model.items.get(id).name)+' <span>×</span></button>').join('')+
+  (s.marks.length>1?'<button id="clearMarks">모두 지우기</button>':'')
+}
+$('marks').onclick=e=>{
+ const b=e.target.closest('button');
+ if(!b)return;
+ if(b.id==='clearMarks')mark();else mark(s.marks[Number(b.dataset.unmark)],true,true)
+};
+function connectionRows(){
+ const m=browserFor(s),q=$('findConnection').value.trim().toUpperCase(),tab=s.tab;
+ const active=s.marks.at(-1),current=m.items.get(active);
+ const highlighted=new Set(m.shorts.flatMap(a=>[a.from.id,a.to.id]));
+ const open=new Set(m.opens.map(a=>a.net.id));
+ $('connectionTabs').innerHTML=Object.entries(categories).map(([key,title])=>
+  '<button data-category="'+key+'" aria-pressed="'+(tab===key)+'" class="'+
+  (m[key].length&&['opens','missing','shorts'].includes(key)?'pending':'')+'">'+title+' <b>'+m[key].length+'</b></button>').join('');
+ const list=$('connectionList');
+ connectionChoices=[];
+ const rows=[];
+ for(const item of m[tab]){
+  let id=item.id,name=item.name,sub='',extra='',state='',box,other;
+  if(tab==='nets'){
+   extra=item.ends.map(e=>e.name).join(' ');
+   sub=item.logical?(item.ends.length+item.pins.length)+'핀':'레이아웃';
+   state=highlighted.has(id)?'Short':open.has(id)?'미배선':!item.shapes.length?'도형 없음':''
+  }else if(tab==='opens'){
+   id=item.net.id;name=item.net.name;sub=item.from.name+' ↔ '+item.to.name;
+   const {from:a,to:b}=item;
+   box=[Math.min(a.x,b.x),Math.min(a.y,b.y),Math.max(a.x,b.x),Math.max(a.y,b.y)]
+  }else if(tab==='shorts'){
+   id=item.from.id;other=item.to.id;name=item.from.name+' ↔ '+item.to.name;
+   sub=item.layer+' · '+item.box.slice(0,2).map(n=>(n/100).toFixed(2)).join(', ')+' µm';
+   box=item.box;state='Short'
+  }else{
+   sub=item.kind+(item.link&&item.name!==item.link?' · '+item.link:'');
+   state=item.reason||(item.estimated?'도형 추정':'')
+  }
+  if(q&&![name,sub,extra,state].join(' ').toUpperCase().includes(q))continue;
+  const index=connectionChoices.push({id,other,box})-1;
+  const i=s.marks.indexOf(id),selected=i!==-1;
+  rows.push('<button data-row="'+index+'" aria-current="'+(active===id)+'" class="'+(selected?'marked':'')+
+   '" style="--signal:'+(selected?markColors[i%markColors.length]:'#c6d1e0')+'"><strong>'+esc(name)+'</strong><small>'+esc(sub)+'</small>'+
+   (state?'<em class="'+(state==='Short'?'error':'')+'">'+esc(state)+'</em>':'')+'</button>')
+ }
+ list.innerHTML=rows.join('')||note(q?'검색 결과가 없습니다.':categories[tab]+' 항목이 없습니다.');
+ const detail=$('connectionDetail');
+ if(!current){
+  detail.innerHTML=note('배선이나 소자를 클릭해 추적하세요. Shift를 누르면 여러 항목을 함께 표시합니다.');
+  return
+ }
+ let info='';
+ if(current.kind){
+  info=esc(current.kind)+(current.link?' · '+esc(current.link):'')+
+   (current.estimated?' · 도형과 W/L로 추정한 위치입니다. LVS로 확인하세요.':current.reason?' · '+current.reason:'');
+  if(current.reason==='미배치'&&canUse(s.layouts,s.name,current.kind)&&
+    (current.key!=='devices'||validParams(mosParams(s.cell.devices[current.i])))){
+   info+='<button class="full" id="placeLinked">레이아웃에 배치 →</button>'
+  }
+ }else{
+  const ends=[...current.pins.map(i=>s.cell.pins[i][0]),...current.ends.map(p=>p.name)];
+  info=esc(ends.join(' · ')||'회로도에 대응하는 단자 없음');
+  if(!current.shapes.length)info+=note('대응하는 레이아웃 도형이 없습니다.');
+  else if(!current.shapes.some(o=>o.depth<=s.levels&&filters.visible(o.rect[0])))info+=note('레이어 또는 계층 보기에 가려져 있습니다.');
+  if(m.missing.some(a=>a.kind==='포트'&&a.id===current.id))info+=note('레이아웃 포트 미배치')
+ }
+ detail.innerHTML='<b>'+esc(current.name)+'</b><div>'+info+'</div>'
+}
+$('findConnection').oninput=connectionRows;
+$('connectionTabs').onclick=e=>{
+ const tab=e.target.closest('button')?.dataset.category;if(!tab)return;
+ s.tab=tab;$('findConnection').value='';$('connectionList').scrollTop=0;connectionRows()
+};
+$('connectionList').onclick=e=>{
+ const index=e.target.closest('button')?.dataset.row;
+ if(index===undefined)return;
+ const {id,other,box}=connectionChoices[index];
+ if(other){s.marks=[other,id];connectionRows();showMarks();draw()}
+ else mark(id,e.shiftKey,true);
+ if(box&&isLayout())focusBox(box)
+};
+$('connectionDetail').onclick=e=>{
+ if(e.target.id!=='placeLinked')return;
+ const item=browserFor(s).items.get(s.marks.at(-1)),direct=item.key==='devices';
+ if(!isLayout())view('layout');
+ tool('instance');
+ setMaster(item.kind,direct?directName(item.i):item.name,direct?item.i:null);
+ render()
+};
 function inspector(){
+ const browsing=s.tool==='mark';
+ $('connections').hidden=!browsing;$('inspector').hidden=browsing;
+ if(browsing){$('inspector').replaceChildren();connectionRows();return}
  let h='',c=s.cell,r=results(),t=c.test;
  if(s.view==='symbol')h+=symbolPanel();
  if(s.view==='sch')h+=s.tool==='instance'?instancePanel():block('회로 속성',properties())+(!s.selection.length?childrenPanel():'');
@@ -921,15 +1063,17 @@ function summary(){
 }
 function render(){
  if(!s.cell)return;
- const hash='#'+s.name+(['symbol','wave','layout'].includes(s.view)?'/'+s.view:'');
+ const hash='#'+s.name+(s.probing?'/probe':['symbol','wave','layout'].includes(s.view)?'/'+s.view:'');
  if(location.hash!==hash)history.replaceState(null,'',hash);
- updateSymbol();library();toolbar();inspector();layerPanel();summary();draw()
+ updateSymbol();library();toolbar();inspector();layerPanel();summary();showMarks();draw()
 }
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el||s.busy)return;
  const d=el.dataset;
  if(el.id==='showMOS'){await mosPending;if(el.isConnected)showMOS();return}
+ if(d.view==='probe'&&s.probing){tool('mark');return}
  if(d.view)view(d.view);
+ if(d.editor)view(d.editor);
  if(el.id==='clearRulers')eraseRuler();
  if(d.erase!==undefined)eraseRuler(Number(d.erase));
  if(d.distance!==undefined){
@@ -953,7 +1097,7 @@ document.addEventListener('click',async e=>{
   if(s.tool==='instance'){s.flip=!s.flip;render()}
   else if(s.sel?.key==='instances')change(c=>{const a=c.instances[s.sel.i];a.flip=!a.flip})
  }
- if(d.cell)openCell(d.cell,isLayout()?'layout':'sch');
+ if(d.cell)openCell(d.cell,s.probing?'probe':isLayout()?'layout':'sch');
  if(d.run)run(d.run);
  if(d.tool){
   if(d.tool==='copy')copy(true);
@@ -1101,6 +1245,7 @@ document.addEventListener('keydown',e=>{
  }
  if(e.ctrlKey&&['z','y'].includes(k)){e.preventDefault();undo(k==='y'||e.shiftKey);return}
  if(e.ctrlKey||e.altKey)return;
+ if(editing&&k==='m'&&!e.metaKey){e.preventDefault();if(!e.repeat)tool('mark');return}
  if(isLayout()&&k==='p'&&!e.metaKey){e.preventDefault();if(s.tool!=='path')tool('path');return}
  if(isLayout()&&k==='o'&&!e.metaKey){e.preventDefault();if(!e.repeat)useVia();return}
  if(isLayout()&&k==='k'&&!e.metaKey){
@@ -1121,12 +1266,17 @@ document.addEventListener('keydown',e=>{
  else if(k==='e'&&s.sel?.key===uses())descend(s.sel.i);
  if(editing&&k==='c')copy(true);
  if(editing&&k==='s')tool('stretch');
- if(k==='escape'){s.sel=null;tool('select')}if(k==='delete')remove();if(k==='f')fit();
+ if(k==='escape'){
+  s.sel=null;s.marks=[];
+  if(s.probing&&s.tool==='path')s.route=new PathDraft();
+  tool(s.probing?'mark':'select')
+ }
+ if(k==='delete')remove();if(k==='f')fit();
  if(k===' '&&s.tool==='wire'){e.preventDefault();s.reverse=!s.reverse;draw()}
 });
-setup(s,{change,allowDrawing,routeStatus,finishPath,placeVia,addRuler,readRuler,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
+setup(s,{mark,change,allowDrawing,routeStatus,finishPath,placeVia,addRuler,readRuler,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
 function fromLink(){
- const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|symbol|layout))?$/);
+ const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|symbol|layout|probe))?$/);
  openCell(entry?.[1]||'inv',entry?.[2])
 }
 window.addEventListener('hashchange',fromLink);

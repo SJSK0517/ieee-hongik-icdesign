@@ -72,14 +72,14 @@ nav .on{color:var(--blue);border-color:var(--blue)}
 #routeNotices #shortAlert{background:#951932f5;border-color:#ff8a9c}
 #shortAlert strong{color:white}
 #routeNotices #shortAlert.uncertain{background:#673910f5;border-color:#ffb45a}
-@media(max-width:1410px){
+@media(max-width:1550px){
  #routingOptions button{padding:0 5px;font-size:11px}
  #routingOptions button i{width:20px;margin-left:4px}
  #routingOptions button[aria-pressed="true"] i::after{left:8px}
  nav:has(#routingOptions:not([hidden])) [data-view]{padding-inline:7px;font-size:13px}
  #undo,#redo{padding-inline:5px}
 }
-@media(max-width:1170px){
+@media(max-width:1280px){
  #workspace:has(#routingOptions:not([hidden])){grid-template-rows:78px auto minmax(0,1fr) 32px auto}
  #workspace:has(#routingOptions:not([hidden])) #tools{min-height:42px}
  nav:has(#routingOptions:not([hidden])){flex-wrap:wrap;padding-inline:5px}
@@ -344,3 +344,68 @@ h2{margin-top:0}
 #mosPreview:not(:empty){display:grid;place-items:center;gap:5px;background:#101c2d;border-radius:7px;padding:9px;margin-top:6px}
 #mosPreview svg{width:100%;height:90px}
 #mosPreview small{font:12px var(--mono);color:#d5e6fa}
+
+/* Cross Probe keeps the layout editor and reference schematic in separate viewports. */
+#mainPane,#schematicPane{position:relative;min-width:0;min-height:0;height:100%;overflow:hidden}
+#board.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:1px;background:#405266}
+#board.split>div:is(#mainPane,#schematicPane){display:grid;grid-template-rows:34px minmax(0,1fr);background:var(--dark)}
+#board.split #routeNotices{top:43px;left:9px;max-width:calc(100% - 18px)}
+.paneTitle{display:flex;align-items:center;justify-content:space-between;padding:0 12px;color:#c9d7e7;background:#182534;border-bottom:1px solid #344359;font-size:12px;font-weight:600}
+.paneTitle span::before{display:inline-block;content:"";width:7px;height:7px;background:#6fb2ff;border-radius:50%;margin-right:7px}
+#layoutTitle span::before{background:var(--mint)}
+.paneTitle button,#peerZoom button,#marks button{background:transparent;border:0;color:#adc4db;font-size:12px;padding:3px 7px}
+.paneTitle button:hover,#peerZoom button:hover,#marks button:hover{color:white;background:#32445a}
+#peer{min-height:0;width:100%;height:100%;outline:none;touch-action:none;user-select:none;display:block;cursor:crosshair;font:13px var(--mono)}
+#peerZoom{position:absolute;bottom:12px;left:14px;display:flex;gap:3px;align-items:center;background:#1c2c3deb;border:1px solid #405066;border-radius:7px;font:12px var(--mono)}
+#peerZoom button{padding:5px 9px;font-size:14px;color:inherit}
+#marks{position:absolute;bottom:11px;left:12px;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100% - 205px);max-height:75px;overflow:auto}
+.split #marks{left:auto;right:calc(50% + 10px);max-width:calc(50% - 176px);justify-content:end}
+#marks button{padding:5px 8px;font:600 12px var(--mono);max-width:100%;overflow:hidden;text-overflow:ellipsis;background:#203042f5;color:var(--signal,#cee0f1);border:1px solid var(--signal,#405066)}
+#marks #clearMarks{font:11px "Malgun Gothic",sans-serif}
+#connections{display:flex;flex:1;flex-direction:column;min-height:0;gap:10px;padding:16px 12px 0}
+#connections h3{margin:0}
+#connections h3 small{color:var(--muted);font-size:11px;font-weight:400}
+#connectionTabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+#connectionTabs button{grid-column:span 2;padding:5px 1px;font-size:12px;color:#506079;background:#f5f7fb;white-space:normal;word-break:keep-all}
+#connectionTabs button:nth-child(-n+2){grid-column:span 3}
+#connectionTabs b{font:600 12px var(--mono);margin-left:3px}
+#connectionTabs .pending b{color:#b54820}
+#connectionTabs button[aria-pressed="true"]{background:#e3efff;border-color:#85b9ff;color:var(--blue)}
+#findConnection{width:100%;min-width:0;font-size:12px}
+#connectionList{flex:1;min-height:60px;overflow:auto;overscroll-behavior:contain}
+#connectionList button{display:grid;align-items:center;text-align:left;width:100%;padding:8px 7px;gap:2px 7px;grid-template-columns:8px minmax(0,1fr) auto;border:0;border-bottom:1px solid #e6eaf2}
+#connectionList button::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--signal);grid-row:1/3}
+#connectionList strong,#connectionList small{grid-column:2;overflow:hidden;text-overflow:ellipsis;font:600 13px var(--mono)}
+#connectionList small{color:#65748b;font:11px "Malgun Gothic",sans-serif}
+#connectionList em{grid-area:1/3/3/4;font:11px "Malgun Gothic",sans-serif;color:#965016}
+#connectionList .error{color:#bc253f}
+#connectionList .marked,#connectionList .marked:hover{background:#1a3045;color:var(--signal)}
+#connectionList .marked :is(em,small){color:#d1dfec}
+#connectionDetail{padding:13px 4px;overflow:auto;max-height:34%;border-top:1px solid var(--line);font-size:12px;line-height:1.75;overflow-wrap:anywhere;color:#465875}
+#connectionDetail b{display:block;font:600 14px var(--mono);margin-bottom:5px;color:#1261cd}
+#connectionDetail p{margin:3px 0}
+#tools [data-tool="mark"]{color:#8be6d7}
+@media(max-width:1500px){
+ #tools{gap:2px;padding-inline:6px}
+ #tools button{padding-inline:5px}
+}
+@media(max-width:1360px){
+ #tools:has([data-tool="mark"]){flex-wrap:wrap;gap:2px;padding:4px 6px}
+ #workspace:has([data-tool="mark"]){grid-template-rows:48px auto minmax(0,1fr) 32px auto}
+}
+@media(max-width:1280px){
+ #workspace:has(#routingOptions:not([hidden])){grid-template-rows:78px auto minmax(0,1fr) 32px auto}
+}
+@media(max-width:1010px){
+ #board.split{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+ .split #marks{right:8px;bottom:calc(50% + 10px);max-width:calc(100% - 176px)}
+ #connections{padding-inline:7px}
+ #board.split>div:is(#mainPane,#schematicPane){grid-template-rows:25px minmax(0,1fr)}
+ #board.split #routeNotices{top:28px}
+}
+@media(max-width:870px){
+ nav{padding-inline:2px}
+ nav button[data-view]{padding-inline:5px!important;font-size:11px!important}
+ #routingOptions button{font-size:10px}
+ #undo,#redo{padding-inline:3px}
+}

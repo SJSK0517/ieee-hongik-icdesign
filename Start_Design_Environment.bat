@@ -34,7 +34,7 @@ if /i not "%ENGINE%"=="linux" (
   echo The current Docker engine is %ENGINE%. Switch Docker Desktop to Linux containers.
   goto :failed
 )
-docker.exe image inspect hongik-ic-lab:sky130a-0.7.0 >nul 2>&1
+docker.exe image inspect hongik-ic-lab:sky130a-0.8.0 >nul 2>&1
 if errorlevel 1 (
   if not exist "hongik-ic-lab.tar" (
     echo Missing hongik-ic-lab.tar. Extract the complete student ZIP first.

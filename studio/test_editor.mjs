@@ -11,6 +11,7 @@ import {viaStack,viaRects,newVias,viaSnap,viaBounds,defaultVia,checkVia,defaultW
 import {nets,mosCount} from './ui/symbols.js';
 import {spacingGap,spacingChecker} from './ui/spacing.js';
 import {layoutNets} from './ui/connectivity.js';
+import {connections,browserFor,probeAt,toggleMarks} from './ui/probe.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
   paste, removeItems, rename, resize, roleOf, splitWires
@@ -150,6 +151,89 @@ test('custom symbol follows renamed and removed pins',()=>{
 
 const layouts=Object.fromEntries(['tg','inv','hier_latch','hier_dff'].map(k=>[k,drawing(k)]));
 
+test('cross probe links the two distinct latch instances and their internal DFF data net',()=>{
+  const c=drawing('hier_dff'),before=structuredClone(c);
+  const symbols={hier_latch:library.tg_latch,inv:library.inv};
+  const m=connections(c,layouts,symbols);
+  const master=m.ref('instances',0),slave=m.ref('instances',1);
+  assert.equal(master,m.ref('placements',0));
+  assert.equal(slave,m.ref('placements',1));
+  assert.notDeepEqual(master.box,slave.box);
+  assert.deepEqual(master.box,bounds(c.placements[0],layouts));
+  const wire=m.ref('wires',1);
+  assert.deepEqual(wire.ends.map(p=>p.name),['XMASTER.Q','XSLAVE.D']);
+  assert(wire.shapes.length>2);
+  const [,layer,x,y]=portsOf(c.placements[0],layouts).find(p=>p[0]==='Q');
+  assert.equal(m.graph.probe([],[],[layer,x,y]).source,wire);
+  assert.equal(m.ref('labels',0).name,c.labels[0][0]);
+  assert.deepEqual(c,before);
+});
+
+test('cross probe distinguishes schematic wire crossings and honours layout visibility and selection',()=>{
+  const c={pins:[['A',0,50],['B',50,0]],wires:[[0,50,100,50],[50,0,50,100]],
+    labels:[['A','metal1',0,50],['B','metal2',50,0]],
+    rects:[['metal1',-10,40,110,60],['metal2',40,-10,60,110]]};
+  const m=connections(c,{},{}),filters=new LayerFilter(['metal1','metal2']);
+  const at=(layout,after)=>probeAt(m,layout,null,[50,50],3,filters,16,after);
+  assert.equal(at(false),m.ref('wires',0));
+  assert.equal(at(false,at(false).id),m.ref('wires',1));
+  assert.equal(at(true).name,'B');
+  assert.equal(at(true,at(true).id).name,'A');
+  filters.setEnabled('hidden','metal2',false);
+  assert.equal(at(true).name,'A');
+  filters.setEnabled('unselectable','metal1',false);
+  assert.equal(at(true),undefined);
+  assert.equal(m.ref('rects',0),m.ref('pins',0));
+  assert.deepEqual(m.shorts,[]);
+  const short=connections({...c,vias:[{type:'via1',rows:1,cols:1,x:50,y:50}]},{},{});
+  assert(short.shorts.length);
+  assert(['A','B'].includes(short.ref('vias',0).name));
+  assert.notEqual(short.ref('pins',0),short.ref('pins',1));
+});
+
+test('browser includes unplaced devices, ports and internal schematic nets without inventing connections',()=>{
+  const c={devices:[{kind:'nmos',x:20,y:0,w:1,l:.15}],labels:[],
+    pins:[['IN',-100,0]],wires:[[-100,0,0,0],[40,30,130,30]],
+    instances:[{name:'X1',cell:'pad',x:130,y:30}],placements:[{name:'X1',cell:'other',x:0,y:0}]};
+  const layout={rects:[['metal1',0,0,10,10]],labels:[]};
+  const m=connections(c,{other:layout},{pad:{ports:[{name:'A',x:0,y:0}]}});
+  assert.deepEqual(m.missing.map(p=>p.name),['M1','X1','IN']);
+  assert.equal(m.ref('instances',0).reason,'이름 충돌');
+  assert.notEqual(m.ref('instances',0),m.ref('placements',0));
+  assert.deepEqual(m.ref('wires',0).ends.map(p=>p.name),['M1.G']);
+  assert.deepEqual(m.ref('wires',1).ends.map(p=>p.name),['X1.A','M1.S']);
+  assert.equal(m.opens.length,0);
+});
+
+test('flat MOS position is only inferred for unique geometry and explicit associations win',()=>{
+  const c=drawing('inv');
+  const m=connections(c,{},{});
+  assert.equal(m.parts.filter(a=>a.estimated).length,2);
+  assert.equal(m.missing.length,0);
+  c.devices[0].w=4;
+  assert.equal(connections(c,{},{}).parts[0].box,undefined);
+  c.devices[0].layoutName='XM';
+  c.placements=[{cell:'pmos',x:900,y:40,orient:'MY',name:'xm'}];
+  const lib={pmos:drawing('pmos')},linked=connections(c,lib,{});
+  assert.equal(linked.ref('devices',0),linked.ref('placements',0));
+  assert.deepEqual(linked.parts[0].box,bounds(c.placements[0],lib));
+  assert(!linked.parts[0].estimated);
+});
+
+test('marks and connection lists are view state and refresh on edits',()=>{
+  const s={cell:drawing('inv'),layouts:{},symbols:{},marks:[]};
+  const a=browserFor(s);
+  assert.equal(a,browserFor(s));
+  const input=a.ref('pins',0).id,output=a.ref('pins',1).id;
+  s.marks=toggleMarks(toggleMarks([],input),output,true);
+  assert.deepEqual(s.marks,[input,output]);
+  assert.deepEqual(toggleMarks(s.marks,input,true),[output]);
+  assert.deepEqual(toggleMarks(s.marks),[]);
+  s.layoutNets=null;s.cell.pins.shift();s.cell.labels=s.cell.labels.filter(p=>'pin:'+p[0]!==input);
+  assert.notEqual(browserFor(s),a);
+  assert.deepEqual(s.marks,[output]);
+  assert(!('marks' in s.cell));
+});
 test('hierarchical layout shows routed geometry, transformed ports and child boundaries',()=>{
   const [master,slave]=layouts.hier_dff.placements;
   assert.deepEqual(bounds(master,layouts),[600,21,3000,1320]);

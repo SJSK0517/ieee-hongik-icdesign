@@ -2,6 +2,7 @@ import {mosLabel} from './mos.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
 import {spacingChecker} from './spacing.js';
 import {layoutNets} from './connectivity.js';
+import {browserFor,connections,markColors,probeAt} from './probe.js';
 import {viaTypes,viaLayers,viaMasks,viaRects,viaBounds,viaSnap} from './via.js';
 import {frameLayer,itemLayer,atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
@@ -23,6 +24,8 @@ const dot=(x,y,r,c)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>';
 const text=(x,y,t,c=white,size=13,align='start')=>'<text x="'+x+'" y="'+y+'" fill="'+c+'" font-size="'+size+'" text-anchor="'+align+'">'+t+'</text>';
 const same=(a,b)=>a&&b&&a[0]===b[0]&&a[1]===b[1];
 let s,ui,W,H,z,views={},wave={},hits=[],plot,lastClick;
+const peer=$('peer');
+let peerView,peerPan;
 const layout=()=>s.view==='layout';
 const unit=()=>layout()?1:10;
 const X=x=>(x-z.x)*z.k+W/2;
@@ -32,7 +35,9 @@ const snap=p=>p.map(v=>Math.round(v/unit())*unit());
 const xy=e=>{const r=svg.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
 export function setup(state,actions){
  s=state;ui=actions;
- new ResizeObserver(()=>{views={};draw()}).observe(svg);
+ const observer=new ResizeObserver(()=>{views={};peerView=null;draw()});
+ observer.observe(svg);observer.observe(peer);
+ setupPeer();
  svg.addEventListener('pointerdown',down);svg.addEventListener('pointermove',move);svg.addEventListener('pointerup',up);
  svg.addEventListener('pointercancel',()=>{
   if(s.drag?.type==='ruler')s.start=null;
@@ -52,7 +57,7 @@ export function setup(state,actions){
  },{passive:false});
  svg.addEventListener('dblclick',()=>{if(s.view==='wave')fit()});
 }
-export function reset(){lastClick=null;views={};waveReset();s.drag=s.preview=s.start=null}
+export function reset(){lastClick=peerView=peerPan=null;views={};waveReset();s.drag=s.preview=s.start=null}
 export function waveReset(){wave={};plot=null}
 function boxFit([x,y,u,v]){
  const k=clamp(Math.min((W-136)/Math.max(100,u-x),(H-110)/Math.max(100,v-y)),.03,8);
@@ -86,7 +91,7 @@ function fitCell(){
  boxFit([Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)])
 }
 export function focusBox([x,y,u,v]){boxFit([x-45,y-45,u+45,v+45]);draw()}
-export function fit(){if(s.view==='wave')waveReset();else delete views[s.view];draw()}
+export function fit(){if(s.view==='wave')waveReset();else delete views[s.view];peerView=null;draw()}
 export function zoom(f,x=W/2,y=H/2){
  if(s.view==='wave'&&plot){
   const p=clamp((x-plot.x)/plot.w,0,1),span=clamp(wave.span/f,plot.max/300,plot.max);
@@ -97,18 +102,19 @@ export function zoom(f,x=W/2,y=H/2){
  }
  draw()
 }
-function grid(){
- let pitch=z.k*unit();while(pitch<8)pitch*=5;
- return '<defs><pattern id="grid" x="'+X(0)+'" y="'+Y(0)+'" width="'+pitch+'" height="'+pitch+'" patternUnits="userSpaceOnUse">'+dot(1,1,1,'#304056')+'</pattern></defs>'+rect(0,0,W,H,'url(#grid)')
+function grid(ctx=editorProjection(),w=W,h=H,id='grid',step=unit()){
+ let pitch=ctx.z.k*step;while(pitch<8)pitch*=5;
+ return '<defs><pattern id="'+id+'" x="'+ctx.X(0)+'" y="'+ctx.Y(0)+'" width="'+pitch+'" height="'+pitch+'" patternUnits="userSpaceOnUse">'+dot(1,1,1,'#304056')+'</pattern></defs>'+rect(0,0,w,h,'url(#'+id+')')
 }
 const chosen=(key,i)=>s.selection.some(item=>item.key===key&&item.i===i);
 function hit(key,i,x,y,u,v,badge=false){hits.push({badge,x:Math.min(x,u),y:Math.min(y,v),u:Math.max(x,u),v:Math.max(y,v),key,i})}
-function pick([x,y],cycle){
+function pick([x,y],cycle,list=hits){
  const inside=d=>x>=d.x-4&&x<=d.u+4&&y>=d.y-4&&y<=d.v+4;
- const a=hits.filter(d=>inside(d)&&(!d.parts||d.parts.some(inside))).reverse();
+ const a=list.filter(d=>inside(d)&&(!d.parts||d.parts.some(inside))).reverse();
  if(!a.length)return null;
  const {key,i}=a[cycle?(a.findIndex(d=>chosen(d.key,d.i))+1)%a.length:0];return {key,i}
 }
+function editorProjection(){return {X,Y,z,hit,chosen,translated,tool:s.tool}}
 function translated(key,i,item){
  const d=s.drag;
  if(!chosen(key,i))return item;
@@ -116,7 +122,8 @@ function translated(key,i,item){
  if(d?.type!=='move'||!d.delta)return item;
  return shift(item,key,...d.delta)
 }
-function mos({x,y,kind,w,l},i){
+function mos({x,y,kind,w,l},i,ctx=editorProjection()){
+ const {X,Y,z,chosen,hit}=ctx;
  const p=kind==='pmos',color=chosen('devices',i)?'#ffed76':p?'#bcabff':'#71baff';
  const k=z.k,sz=clamp(10*k,10,17);
  hit('devices',i,X(x-19),Y(y-24),X(x+23),Y(y+24));
@@ -132,7 +139,8 @@ function mos({x,y,kind,w,l},i){
  }
  return b
 }
-function instance(item,i,ghost=false){
+function instance(item,i,ghost=false,ctx=editorProjection()){
+ const {X,Y,z,chosen,hit}=ctx;
  const {x,y,cell}=item,sym=s.symbols[cell];
  if(!sym)return '';
  if(!ghost)hit('instances',i,X(x-sym.w),Y(y-sym.h),X(x+sym.w),Y(y+sym.h));
@@ -142,7 +150,8 @@ function instance(item,i,ghost=false){
 function standalone(){
  return '<g transform="translate('+X(0)+' '+Y(0)+') scale('+z.k+')">'+artwork(s.name,ui.currentSymbol(),null,false,z.k)+'</g>'
 }
-function circuit(){
+function circuit(ctx=editorProjection()){
+ const {X,Y,z,chosen,hit,translated,tool}=ctx;
  const c=s.cell;let b='';const joins={};
  const graph=c.instances?.length?nets(c,s.symbols):null;
  c.wires.forEach((w,i)=>{
@@ -152,8 +161,8 @@ function circuit(){
   for(const p of [[x,y],[u,v]])joins[p]=(joins[p]||0)+1
  });
  for(const [k,n] of Object.entries(joins))if(n>2){const [x,y]=k.split(',').map(Number);b+=dot(X(x),Y(y),clamp(4.1*z.k,1.8,4.1),graph?.color(x,y)||teal)}
- c.devices.forEach((d,i)=>b+=mos(translated('devices',i,d),i));
- (c.instances||[]).forEach((item,i)=>b+=instance(translated('instances',i,item),i));
+ c.devices.forEach((d,i)=>b+=mos(translated('devices',i,d),i,ctx));
+ (c.instances||[]).forEach((item,i)=>b+=instance(translated('instances',i,item),i,false,ctx));
  c.pins.forEach((pin,i)=>{
   const item=translated('pins',i,pin),name=item[0],[x,y]=item.slice(-2),role=roleOf(item,c);
   const supply=['power','ground'].includes(role),right=['probe','out'].includes(role),a=X(x),t=Y(y);
@@ -170,11 +179,115 @@ function circuit(){
   if(supply)hit('pins',i,a-w/2,t-(role==='ground'?5:26),a+w/2,t+(role==='ground'?26:5));
   else hit('pins',i,a-(right?6:w),t-8,a+(right?w:6),t+8)
  });
- if(s.tool==='instance'&&s.master&&s.preview){
+ if(tool==='instance'&&s.master&&s.preview){
   b+=instance({cell:s.master,x:s.preview[0],y:s.preview[1],flip:s.flip,name:'X…',params:s.mosDraft},-1,true)
  }
- if(s.tool==='wire'&&s.preview&&s.start)for(const [x,y,u,v] of route(s.start,s.preview))b+=line(X(x),Y(y),X(u),Y(v),amber,2,'stroke-dasharray="6 4"');
- return b
+ if(tool==='wire'&&s.preview&&s.start)for(const [x,y,u,v] of route(s.start,s.preview))b+=line(X(x),Y(y),X(u),Y(v),amber,2,'stroke-dasharray="6 4"');
+ return b+markedObjects(false,ctx)
+}
+function ring(x,y,color){
+ return '<circle cx="'+x+'" cy="'+y+'" r="6" fill="none" stroke="'+color+'" stroke-width="2"/>'
+}
+function markedObjects(physical,ctx,checks=s){
+ if(!s.marks.length)return '';
+ const model=checks===s?browserFor(s):connections(checks.cell,s.layouts,s.symbols,
+  checks.layoutNets??=layoutNets(checks.cell,s.layouts,s.symbols));
+ const {X,Y}=ctx;
+ return s.marks.map((id,index)=>{
+  const item=model.items.get(id),color=markColors[index%markColors.length];
+  if(!item)return '';
+  let b='';
+  if(item.kind){
+   const box=physical?item.box:item.schBox;
+   if(!box)return '';
+   if(physical&&!s.filters.visible(item.estimated?(item.kind==='pmos'?'pdiff':'ndiff'):frameLayer))return '';
+   const [x,y,u,v]=box;
+   b+=rect(X(x)-5,Math.min(Y(y),Y(v))-5,X(u)-X(x)+10,Math.abs(Y(v)-Y(y))+10,color,color,
+    'stroke-width="2.5" fill-opacity=".14" rx="4"'+(item.estimated?' stroke-dasharray="6 3"':''))
+  }else if(physical){
+   if(!item.shapes.length)return '';
+   b=highlightNet(item,color)
+  }else{
+   for(const i of item.wires){
+    const [x,y,u,v]=s.cell.wires[i];
+    b+=line(X(x),Y(y),X(u),Y(v),color,8,'opacity=".22"')+
+       line(X(x),Y(y),X(u),Y(v),color,3.2,'stroke-linecap="round"')
+   }
+   for(const p of item.ends)b+=ring(X(p.x),Y(p.y),color);
+   for(const i of item.pins){
+    const [x,y]=s.cell.pins[i].slice(-2);
+    b+=ring(X(x),Y(y),color)
+   }
+  }
+  return b?'<g data-mark="'+encodeURIComponent(id)+'" pointer-events="none">'+b+'</g>':''
+ }).join('')
+}
+function probeClick(e,isLayout,screen,point,k,list){
+ const hit=pick(screen,false,list);
+ if(hit?.key==='placements')hit.badge=list.some(a=>a.badge&&a.key===hit.key&&a.i===hit.i&&
+   screen[0]>=a.x-4&&screen[0]<=a.u+4&&screen[1]>=a.y-4&&screen[1]<=a.v+4);
+ const item=probeAt(browserFor(s),isLayout,hit,point,6/k,s.filters,s.levels,e.altKey?s.marks.at(-1):undefined);
+ ui.mark(item?.id,e.shiftKey)
+}
+
+// The reference schematic uses the editor artwork, with a separate projection
+// and hit list. Its pointer events can never move devices or edit wires.
+function drawPeer(){
+ const w=peer.clientWidth,h=peer.clientHeight;
+ if(!w||!h)return;
+ if(!peerView){
+  const c=s.cell,points=[...c.pins.map(p=>p.slice(-2)),...c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]])];
+  for(const {schBox} of browserFor(s).parts)if(schBox)points.push(schBox.slice(0,2),schBox.slice(2));
+  if(!points.length)points.push([-200,-200],[200,200]);
+  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  const x=Math.min(...xs),u=Math.max(...xs),y=Math.min(...ys),v=Math.max(...ys);
+  const k=clamp(Math.min((w-104)/Math.max(100,u-x),(h-105)/Math.max(100,v-y)),.025,3);
+  peerView={x:(x+u)/2,y:(y+v)/2,k,base:k}
+ }
+ const view=peerView;
+ view.hits=[];
+ const ctx={z:view,X:x=>(x-view.x)*view.k+w/2,Y:y=>(y-view.y)*view.k+h/2,
+  hit:(key,i,x,y,u,v)=>view.hits.push({key,i,x:Math.min(x,u),y:Math.min(y,v),u:Math.max(x,u),v:Math.max(y,v)}),
+  chosen:()=>false,translated:(_,i,item)=>item};
+ peer.innerHTML=grid(ctx,w,h,'peerGrid',10)+circuit(ctx);
+ $('peerScale').textContent=Math.round(view.k/view.base*100)+'%'
+}
+function peerZoom(f,dx=0,dy=0){
+ if(!f)peerView=null;
+ else if(peerView){
+  const v=peerView,k=clamp(v.k*f,.015,15);
+  v.x+=dx*(1/v.k-1/k);v.y+=dy*(1/v.k-1/k);v.k=k
+ }
+ drawPeer()
+}
+function setupPeer(){
+ const location=e=>{const r=peer.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
+ peer.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const [x,y]=location(e);
+  peerZoom(e.deltaY>0?1/1.22:1.22,x-peer.clientWidth/2,y-peer.clientHeight/2)
+ },{passive:false});
+ $('peerZoom').onclick=e=>{
+  const m=e.target.closest('button')?.dataset.peer;
+  if(m)peerZoom(m==='fit'?0:m==='in'?1.3:1/1.3)
+ };
+ peer.onpointerdown=e=>{
+  if(!peerView||s.busy||e.button===2)return;
+  e.preventDefault();peer.focus();
+  const screen=location(e),[x,y]=screen,v=peerView;
+  if(e.button===1||s.tool==='pan'){
+   peer.setPointerCapture(e.pointerId);peerPan={x,y,u:v.x,b:v.y};return
+  }
+  probeClick(e,false,screen,[v.x+(x-peer.clientWidth/2)/v.k,v.y+(y-peer.clientHeight/2)/v.k],v.k,v.hits)
+ };
+ peer.onpointermove=e=>{
+  if(!peerPan||!peerView)return;
+  const [x,y]=location(e);
+  peerView.x=peerPan.u-(x-peerPan.x)/peerView.k;
+  peerView.y=peerPan.b-(y-peerPan.y)/peerView.k;
+  drawPeer()
+ };
+ peer.onpointerup=peer.onpointercancel=peer.onlostpointercapture=()=>{peerPan=null}
 }
 // Paint the larger upper vias first so a stack looks the same in both routing directions.
 const order=[...Object.keys(colors).filter(l=>!viaTypes.includes(l)),...viaTypes.slice().reverse()];
@@ -372,18 +485,18 @@ function focusFlights(net){
  const links=Array.from(group.children),matched=links.some(el=>el.dataset.flight===name);
  for(const el of links)el.classList.toggle('dim',matched&&el.dataset.flight!==name)
 }
-function highlightNet(net){
+function highlightNet(net,color){
  let pins='',outline='';
  for(const {rect:[layer,x,y,u,v],depth} of net.shapes){
   if(depth>s.levels||!s.filters.visible(layer))continue;
   const a=X(x),t=Y(v),w=(u-x)*z.k,h=(v-y)*z.k;
   if(a>W||a+w<0||t>H||t+h<0)continue;
   if(x===u&&y===v){
-   pins+='<circle cx="'+a+'" cy="'+t+'" r="6" fill="none" stroke="#aafff1" stroke-width="2"/>'
+   pins+=ring(a,t,color||'#aafff1')
   }else outline+='M'+a+' '+t+'h'+w+'v'+h+'h-'+w+'Z'
  }
  // One fill keeps pads visible even with several cuts at the same position.
- return '<g data-net-highlight=""><path d="'+outline+'" fill="#00ffdf" fill-opacity=".26" stroke="#66ffea" stroke-width="1.8"/>'+pins+'</g>'
+ return '<g data-net-highlight=""><path d="'+outline+'" fill="'+(color||'#00ffdf')+'" fill-opacity=".26" stroke="'+(color||'#66ffea')+'" stroke-width="1.8"/>'+pins+'</g>'
 }
 function shortMarks(conflicts){
  const alert=$('shortAlert');
@@ -477,6 +590,7 @@ function physical(checks){
  });
  (c.paths||[]).forEach((p,i)=>b+=tracePath(translated('paths',i,p),i));
  b+=traceVias(c.vias||[],true);
+ b+=markedObjects(true,editorProjection(),checks);
  b+='<g id="netGlow" pointer-events="none"></g>';
  b+=flightWires(checks);
  items.forEach((p,i)=>{
@@ -504,7 +618,8 @@ function physical(checks){
   b+=rect(X(x)-3,Y(v)-3,(u-x)*z.k+6,(v-y)*z.k+6,red,red,'fill-opacity=".26" stroke-width="2.5" stroke-dasharray="5 2"')
  }
  const dist=[1,2,5,10,20,50,100,200,500,1000].find(v=>v*z.k>45)||1000;
- return b+line(23,H-24,23+dist*z.k,H-24,white,2)+text(23,H-33,dist/100+' µm',white,12)
+ const base=H-(!s.probing&&s.marks.length?64:24);
+ return b+line(23,base,23+dist*z.k,base,white,2)+text(23,base-9,dist/100+' µm',white,12)
 }
 // Only replace the overlay while tracking. Measurements never become cell geometry.
 const rulerColor='#ffda76';
@@ -718,12 +833,12 @@ export function draw(){
    b+=rect(X(x)-4,Y(y)-4,8,8,amber,'#09182b','rx="1"')
   }
  }
- if(s.preview&&!['pan','select','ruler','via','path'].includes(s.tool)){
+ if(s.preview&&!['pan','select','ruler','via','path','mark'].includes(s.tool)){
   const [x,y]=s.preview;b+=dot(X(x),Y(y),4,amber)
  }
  if(layout())b+='<g id="routing" pointer-events="none"></g><g id="rulers" pointer-events="none"></g>';
  $('scale').textContent=Math.round(z.k/z.base*100)+'%';svg.innerHTML=b;
- if(layout()){drawRouting(checks);drawRulers()}
+ if(layout()){drawRouting(checks);drawRulers();if(s.probing)drawPeer()}
 }
 function route([x,y],[u,v]){
  const [a,b]=s.reverse?[x,v]:[u,y];
@@ -838,6 +953,10 @@ function down(e){
  const screen=xy(e);
  if(s.view==='wave'){tracking(screen[0],true);return}
  if(s.tool==='pan'||s.view==='symbol'||e.button===1){s.drag={type:'pan',screen,x:z.x,y:z.y};return}
+ if(s.tool==='mark'){
+  probeClick(e,layout(),screen,world(...screen),z.k,hits);
+  return
+ }
  if(s.tool==='ruler'){
   s.drag={type:'ruler',screen,second:!!s.start};
   s.start??=rulerTarget(screen,e);
@@ -931,6 +1050,7 @@ function move(e){
   svg.style.cursor=cursorAt([px,py]);return
  }else if(s.tool==='pan'||same(p,s.preview))return;
  s.preview=p;
+ if(!d&&s.tool==='mark')return;
  if(!d&&(s.tool==='path'||s.tool==='via'))drawRouting();else draw()
 }
 function up(e){
