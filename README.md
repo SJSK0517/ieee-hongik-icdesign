@@ -20,7 +20,9 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 
 학생 PC에 별도 Ubuntu 배포판을 설치할 필요가 없습니다. 기본 WSL 2 방식에는 [Windows의 WSL 2와 하드웨어 가상화](https://docs.docker.com/desktop/setup/install/windows-install/)가 필요합니다. [Docker의 WSL 안내](https://docs.docker.com/desktop/features/wsl/)를 참고하세요.
 
-0.8.0에서는 [Cross Probe 실습](http://127.0.0.1:3000/#hier_dff/probe)에서 회로도와 레이아웃을 함께 봅니다. 한쪽의 소자나 배선을 클릭하면 양쪽에서 같은 색으로 강조합니다. **M**으로 Mark Net을 시작하고 **Shift+클릭**으로 여러 넷을 비교하세요. [연결 탐색기](studio/README.md#cross-probe)에서 단자 이름을 검색하거나 미배선, 미배치, 쇼트 위치를 찾을 수 있습니다.
+0.9.0에서는 **Generate All From Source** 또는 **G**로 회로도에서 초기 레이아웃을 만듭니다. [finger_inv](http://127.0.0.1:3000/#finger_inv)를 열고 **복제 → 회로도와 심볼만 복제**를 선택한 뒤 새 셀에서 **G**를 누르세요. MOS 치수와 핑거 수를 반영하고 하위 셀과 Metal1 포트를 배치합니다. [일괄 생성 실습](studio/README.md#generate-all-from-source)에서 미배선 확인과 되돌리기를 따라 해 보세요.
+
+[Cross Probe 실습](http://127.0.0.1:3000/#hier_dff/probe)에서 회로도와 레이아웃을 함께 봅니다. 한쪽의 소자나 배선을 클릭하면 양쪽에서 같은 색으로 강조합니다. **M**으로 Mark Net을 시작하고 **Shift+클릭**으로 여러 넷을 비교하세요. [연결 탐색기](studio/README.md#cross-probe)에서 단자 이름을 검색하거나 미배선, 미배치, 쇼트 위치를 찾을 수 있습니다.
 
 **Flight Line**을 켜면 회로도에서 연결된 핀 중 레이아웃에서 아직 이어지지 않은 핀을 노란 점선으로 표시합니다. 배선을 확정하거나 비아를 놓으면 남은 연결 수가 갱신됩니다. [Flight Line 실습](studio/README.md#flight-line)에서 직접 확인하세요.
 
@@ -35,7 +37,7 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
 
 ```sh
-python3 docker/package.py ../Hongik-IC-Lab-0.8.0-windows-amd64.zip
+python3 docker/package.py ../Hongik-IC-Lab-0.9.0-windows-amd64.zip
 ```
 
 - 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.

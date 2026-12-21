@@ -12,6 +12,7 @@ import {nets,mosCount} from './ui/symbols.js';
 import {spacingGap,spacingChecker} from './ui/spacing.js';
 import {layoutNets} from './ui/connectivity.js';
 import {connections,browserFor,probeAt,toggleMarks} from './ui/probe.js';
+import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
   paste, removeItems, rename, resize, roleOf, splitWires
@@ -233,6 +234,141 @@ test('marks and connection lists are view state and refresh on edits',()=>{
   assert.notEqual(browserFor(s),a);
   assert.deepEqual(s.marks,[output]);
   assert(!('marks' in s.cell));
+});
+test('schematic-only practice copy retains source data and releases device bindings',()=>{
+  const original=drawing('inv');
+  original.devices[0].layoutName='X_M1';
+  original.paths=[{}];original.vias=[{}];original.placements=[{}];
+  const c=cellDraft(original,false,'inv',true);
+  for(const key of ['pins','wires','test'])assert.deepEqual(c[key],original[key]);
+  assert.equal(c.symbol.kind,'inv');
+  assert.equal(c.devices[0].layoutName,undefined);
+  assert.deepEqual(c.rects,[]);assert.deepEqual(c.labels,[]);
+  for(const key of ['placements','paths','vias'])assert(!(key in c));
+  assert.equal(original.devices[0].layoutName,'X_M1');
+  assert(original.rects.length);
+});
+
+test('generation uses source dimensions once per variant and stable collision-free device names',async()=>{
+  const mos={w:1.2,l:.18,nf:4},key=mosKey('nmos',mos);
+  const c={instances:[{name:'X_M1',cell:'inv',x:0,y:400}],
+    devices:[0,100].map(x=>({kind:'nmos',x,y:0,...mos})),pins:[],rects:[],labels:[]};
+  const lib={...layouts,nmos:drawing('nmos')},before=structuredClone(c);
+  let calls=0;
+  const plan=await generateLayout(c,lib,'lab',async(kind,p)=>{
+    calls++;assert.equal(kind,'nmos');assert.deepEqual(p,mos);return drawing('nmos')
+  });
+  assert.equal(calls,1);assert.deepEqual(c,before);assert(!lib[key]);
+  assert.deepEqual([plan.mos,plan.children,plan.ports],[2,1,0]);
+  const a=plan.next;
+  assert.deepEqual(a.devices.map(d=>d.layoutName),['X_M2','X_M3']);
+  assert.deepEqual(a.placements.slice(1).map(p=>p.params),[mos,mos]);
+  const again=await generateLayout(a,{...lib,...plan.variants},'lab');
+  assert.deepEqual(again.next,a);assert.equal(again.kept,3);assert.equal(again.mos,0)
+});
+
+test('ports have isolated M1 pads, retain roles and produce the expected inverter flights',async()=>{
+  const c=cellDraft(drawing('path_inv'),false,'inv',true);
+  const lib={nmos:drawing('nmos'),pmos:drawing('pmos')};
+  const plan=await generateLayout(c,lib,'lab'),a=plan.next;
+  const [p,n]=a.placements;
+  assert(bounds(p,lib)[1]>bounds(n,lib)[3]);
+  assert.equal(a.labels.length,4);
+  for(const [name,layer,x,y] of a.labels){
+    assert.equal(layer,'metal1');
+    assert(a.rects.some(([k,l,b,r,t])=>k===layer&&l<x&&x<r&&b<y&&y<t));
+    if(name==='IN')assert(x<bounds(n,lib)[0]);
+    if(name==='OUT')assert(x>bounds(n,lib)[2]);
+    if(name==='VDD')assert(y>bounds(p,lib)[3]);
+    if(name==='VSS')assert(y<bounds(n,lib)[1])
+  }
+  const sym=sign=>({ports:[{name:'D',x:0,y:sign*90},{name:'G',x:-110,y:0},
+    {name:'B',x:110,y:0},{name:'S',x:0,y:-sign*90}]});
+  const g=layoutNets(a,lib,{nmos:sym(-1),pmos:sym(1)});
+  assert.equal(g.flightLines().length,8);assert.deepEqual(g.shorts,[]);
+  assert.deepEqual(spacingChecker(a,lib)(),[]);
+  // Route the generated copy as in the Metal1 exercise. The two layouts
+  // differ in width by one grid unit, so use a single x for each vertical.
+  const pins=labels=>Object.fromEntries(labels.map(([name,,x,y])=>[name,[x,y]]));
+  const top=pins(portsOf(p,lib)),bottom=pins(portsOf(n,lib)),pad=pins(a.labels);
+  a.paths=[];
+  const wire=(...points)=>a.paths.push({layer:'metal1',width:40,points});
+  for(const [pin,port] of [['G','IN'],['D','OUT']]){
+    const [x]=top[pin];
+    wire(top[pin],[x,bottom[pin][1]]);
+    wire(pad[port],[x,pad[port][1]])
+  }
+  for(const [device,rail] of [[top,pad.VDD],[bottom,pad.VSS]])
+    wire(device.S,[device.S[0],rail[1]],rail);
+  const routed=layoutNets(a,lib,{nmos:sym(-1),pmos:sym(1)});
+  assert.deepEqual(routed.flightLines(),[]);assert.deepEqual(routed.shorts,[]);
+  assert.deepEqual((await generateLayout(a,lib,'lab')).next,a)
+});
+
+test('failure to fetch a later PCell leaves all earlier device bindings and masks intact',async()=>{
+  const c=cellDraft(drawing('inv'),false,'inv',true),before=structuredClone(c);
+  const lib={nmos:drawing('nmos'),pmos:drawing('pmos')};
+  let calls=0;
+  await assert.rejects(generateLayout(c,lib,'lab',async kind=>{
+    if(++calls===2)throw Error('preview failed');
+    return drawing(kind)
+  }),/preview failed/);
+  assert.equal(calls,2);
+  assert.deepEqual(c,before);assert.deepEqual(Object.keys(lib),['nmos','pmos'])
+});
+
+test('hierarchical generation keeps mirrors, references and disjoint transformed bounds',async()=>{
+  for(const name of ['hier_latch','hier_dff']){
+    const c=cellDraft(drawing(name),false,'block',true);
+    const {next,children,warnings}=await generateLayout(c,layouts,'lab');
+    assert.equal(children,c.instances.length);assert.deepEqual(warnings,[]);
+    const boxes=[];
+    next.placements.forEach((p,i)=>{
+      const src=c.instances[i];
+      assert.equal(p.cell,src.cell);assert.equal(p.name,src.name);
+      assert.equal(p.orient,src.flip?'MY':'R0');
+      const box=bounds(p,layouts),[x,y,u,v]=box;
+      assert(boxes.every(([l,b,r,t])=>x>r||u<l||y>t||v<b));
+      boxes.push(box)
+    });
+    assert.deepEqual(spacingChecker(next,layouts)(),[]);
+    const repeat=await generateLayout(next,layouts,'lab');
+    assert.deepEqual(repeat.next,next);
+    assert.equal(repeat.children+repeat.ports,0)
+  }
+});
+
+test('partial generation respects old masks, rotated instances, labels, paths and via arrays',async()=>{
+  const original=drawing('hier_latch');
+  original.placements=original.placements.slice(0,1);
+  original.placements[0].orient='R90';
+  original.labels=original.labels.slice(0,2);
+  original.paths=[{layer:'metal3',width:50,points:[[-4400,0],[-2500,0]]}];
+  original.vias=[{type:'via2',x:3600,y:1300,rows:4,cols:3}];
+  const before=structuredClone(original);
+  const {next}=await generateLayout(original,layouts,'lab');
+  assert.deepEqual(original,before);
+  assert.deepEqual(next.placements[0],original.placements[0]);
+  assert.deepEqual(next.labels.slice(0,2),original.labels);
+  assert.deepEqual(next.rects.slice(0,original.rects.length),original.rects);
+  assert.deepEqual(next.paths,original.paths);assert.deepEqual(next.vias,original.vias);
+  const top=viaBounds(original.vias[0])[3];
+  assert(next.placements.slice(1).every(p=>bounds(p,layouts)[1]>top));
+});
+
+test('generation reports missing or conflicting masters and never duplicates a hand-painted MOS',async()=>{
+  const c=drawing('inv');
+  const plan=await generateLayout(c,{nmos:drawing('nmos'),pmos:drawing('pmos')},'inv');
+  assert.deepEqual(plan.next,c);assert.equal(plan.warnings.length,2);
+  const a=cellDraft(drawing('hier_dff'),false,'dff',true);
+  a.placements=[{name:'XMASTER',cell:'inv',x:0,y:0}];
+  a.instances.push({name:'XNONE',cell:'blank',x:100,y:0});
+  const result=await generateLayout(a,{...layouts,blank:{rects:[],labels:[]}},'lab');
+  assert.equal(result.warnings.length,2);assert.equal(result.children,2);
+  assert.deepEqual(result.next.placements[0],a.placements[0]);
+  const full={...a,rects:[['metal1',-20000,-20000,20000,20000]]};
+  await assert.rejects(generateLayout(full,layouts,'lab'),/공간/);
+  assert.equal(full.placements.length,1)
 });
 test('hierarchical layout shows routed geometry, transformed ports and child boundaries',()=>{
   const [master,slave]=layouts.hier_dff.placements;

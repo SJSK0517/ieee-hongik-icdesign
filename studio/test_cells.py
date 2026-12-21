@@ -27,6 +27,24 @@ class CellManagement(unittest.TestCase):
     def change(self,action,name,**options):
         return server.process(action,dict(name=name,revision=self.fetch(name)["revision"],**options))
 
+    def test_generated_layout_check_does_not_save(self):
+        state=self.fetch("hier_dff")
+        candidate=state["cell"]
+        candidate["placements"][0]["x"]+=100
+        before=(self.cells/"hier_dff.json").read_bytes()
+        request=dict(name="hier_dff",revision=state["revision"],cell=candidate)
+        self.assertTrue(server.process("check_layout",request)["valid"])
+        with self.assertRaises(ValueError):
+            server.process("check_layout",{**request,"revision":"stale"})
+        candidate["placements"][0]["cell"]="hier_dff"
+        with self.assertRaises(ValueError):
+            server.process("check_layout",request)
+        candidate["placements"][0]["cell"]="hier_latch"
+        candidate["placements"][0]["x"]=20001
+        with self.assertRaises(ValueError):
+            server.process("check_layout",request)
+        self.assertEqual((self.cells/"hier_dff.json").read_bytes(),before)
+
     def test_hierarchical_rename(self):
         original=self.fetch("inv")
         parent=self.fetch("hier_dff")

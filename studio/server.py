@@ -232,6 +232,15 @@ def process(action,body):
         engine.validate(body["cell"])
         return hierarchy.symbol(name,body["cell"])
     library=catalog()
+    if action=="check_layout":
+        # Check the unsaved candidate and its full hierarchy, without writing
+        # the cell or invalidating the last simulation and verification run.
+        engine.require(path.is_file() and body.get("revision")==version(name,read(path),library),
+                       "다른 창에서 설계가 바뀌었습니다. 셀을 다시 열어 주세요.")
+        candidate=body["cell"]
+        engine.validate(candidate)
+        version(name,candidate,library)
+        return {"valid":True}
     if action in ("rename","delete","restore"):
         return process("open",dict(name=manage(action,body,library)))
     if action=="open" and body.get("fallback") and not path.exists() and library:
@@ -312,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/generate.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:
@@ -336,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             action=self.path.removeprefix("/api/")
-            engine.require(action in ("open","save","run","symbol","pcell","rename","delete","restore"),"잘못된 요청")
+            engine.require(action in ("open","save","run","symbol","pcell","check_layout","rename","delete","restore"),"잘못된 요청")
             size=int(self.headers["Content-Length"])
             engine.require(0<size<=250000,"요청 크기 오류")
             body=json.loads(self.rfile.read(size))

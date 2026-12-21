@@ -1,4 +1,4 @@
-Hongik IC Lab 0.8.0 · SKY130A 실습용 시험판
+Hongik IC Lab 0.9.0 · SKY130A 실습용 시험판
 ===========================================
 
 처음 실행하기
@@ -18,6 +18,12 @@ Ubuntu 배포판, Python, Git, 개별 EDA 도구를 별도로 설치할 필요�
 - 왼쪽에서 finger_inv를 선택하고 복제를 눌러 inv_lab을 만듭니다.
 - 전체 실행을 누르고 파형 탭에서 IN과 OUT을 비교합니다.
 - 레이아웃과 리포트에서 DRC 오류 0건, LVS Match를 확인합니다.
+- 이번에는 finger_inv의 복제 창에서 '회로도와 심볼만 복제 · 레이아웃 비우기'를 체크하고 inv_route를 만듭니다.
+  상단 Generate All From Source 버튼 또는 G를 누르세요. PMOS 3핑거, NMOS 4핑거와 Metal1 포트 4개가 배치됩니다.
+  Cross Probe에서 노란 점선 8개를 확인하세요. 보이지 않으면 Flight Line과 metal1 표시를 켜세요.
+  Ctrl+Z로 생성을 취소하고 Ctrl+Y로 다시 적용할 수 있습니다. Ctrl+S로 저장하세요.
+  P를 눌러 직접 배선합니다. 미배선과 Short를 확인하고, 배선을 마친 뒤 DRC와 LVS를 실행하세요.
+  기존 셀에서 G를 누르면 현재 배치와 배선을 유지합니다. 연결이 끊어진 기존 배선은 직접 고쳐야 합니다.
 - hier_dff를 열고 Cross Probe 탭을 누르세요. 왼쪽은 회로도, 오른쪽은 레이아웃입니다.
   회로도의 XMASTER 블록과 레이아웃의 XSLAVE 이름을 번갈아 클릭해 양쪽에서 위치를 확인하세요.
   연결 탐색기에서 XSLAVE.D를 검색하고 XMASTER.Q를 누르면 래치 사이의 배선을 확인할 수 있습니다.

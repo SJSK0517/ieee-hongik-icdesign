@@ -26,10 +26,16 @@ export function suggestCellName(names,source='') {
     if(!used.has(name.toLowerCase()))return name;
   }
 }
-export function cellDraft(source,blank,kind) {
+export function cellDraft(source,blank,kind,schematicOnly=false) {
   if(blank)return {devices:[],pins:[],wires:[],labels:[],rects:[],test:{...source.test,bench:'dc'}};
   // Preserve inferred symbols such as the inverter when the new cell has a different name.
-  return structuredClone({...source,symbol:source.symbol??{kind}});
+  const draft=structuredClone({...source,symbol:source.symbol??{kind}});
+  if(schematicOnly){
+    draft.rects=[];draft.labels=[];
+    for(const key of ['placements','paths','vias'])delete draft[key];
+    for(const d of draft.devices)delete d.layoutName
+  }
+  return draft;
 }
 export function roleOf(pin,cell) {
   if(pin.length===4)return pin[1];

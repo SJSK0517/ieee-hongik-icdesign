@@ -10,6 +10,10 @@
  <div class="brand"><img src="chip.svg" alt="">Hongik IC Lab</div>
  <div class="crumb"><span id="trail">Analog /</span><b id="name">inv</b><span id="changed"></span></div>
  <div id="pdk">SKY130A</div><div class="space"></div>
+ <button id="generateAll" title="회로도에서 누락된 MOS, 하위 셀과 Metal1 포트를 일괄 배치합니다 (G)" aria-label="Generate All From Source" hidden>
+  <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1.5" y="3" width="5" height="5" rx="1"/><rect x="13.5" y="12" width="5" height="5" rx="1"/><path d="M6.5 5.5H16V10m-3-3 3 3 3-3M4 11v5h6"/></svg>
+  <span>Generate All From Source</span><kbd>G</kbd>
+ </button>
  <span id="status" role="status">연결 중</span>
  <button id="save" title="Ctrl + S">저장</button>
  <button id="run" class="primary" title="Ctrl + Enter">▶　전체 실행</button>
@@ -71,6 +75,7 @@
  <aside id="sidebar">
   <section id="connections" aria-label="Connectivity Browser" hidden>
    <h3>연결 탐색기 <small>Connectivity</small></h3>
+   <div id="generationResult" role="status" hidden></div>
    <div id="connectionTabs"></div>
    <input type="search" id="findConnection" placeholder="넷 · 소자 · 핀 검색" aria-label="넷, 소자, 핀 검색" autocomplete="off">
    <div id="connectionList"></div>
@@ -103,8 +108,9 @@
   <div id="cellHint">영문자로 시작하는 1~32자 · 영문, 숫자, 밑줄(_) 사용</div>
   </div>
   <label id="trashField" hidden>삭제한 셀<select id="trashList"></select></label>
+  <label id="sourceOnlyField" hidden><input id="sourceOnly" type="checkbox">회로도와 심볼만 복제 · 레이아웃 비우기</label>
   <div id="cellError" role="alert"></div>
-  <label id="discardWarning" hidden><input type="checkbox" id="discardEdits">현재 셀의 저장하지 않은 변경을 버립니다.</label>
+  <label id="discardWarning" hidden><input type="checkbox" id="discardEdits"><span id="discardText"></span></label>
   <div class="cell-actions">
    <button type="button" id="cancelCell">취소</button>
    <button type="submit" id="submitCell" class="primary"></button>
@@ -112,6 +118,7 @@
  </form>
 </dialog>
 <dialog id="modal"><form method="dialog"><button>닫기</button></form><h2>Hongik IC Lab</h2>
+<p><b>Generate All From Source (G)</b>는 회로도에서 아직 배치하지 않은 MOS, 하위 셀과 Metal1 포트를 생성합니다. 기존 배선과 배치를 보존합니다. Cross Probe에서 노란 점선을 따라 P로 배선하세요. Ctrl+Z로 일괄 생성을 취소합니다. 완성된 예제를 연습할 때는 복제 창에서 회로도와 심볼만 복제하세요.</p>
 <p><b>설계 셀</b> 옆의 ＋로 빈 셀을 만들거나 복제로 현재 편집 내용을 다른 이름으로 저장합니다. 셀 이름을 입력한 뒤 Enter를 누르세요. Esc를 누르면 취소합니다.</p>
 <p><b>전체 실행</b>은 현재 셀을 저장하고 Xschem → ngspice, Magic → Netgen을 실행합니다. 왼쪽 메뉴로 개별 실행도 가능합니다. 저장한 셀은 <code>studio/cells</code>, 결과는 <code>studio/results</code>에 남습니다.</p>
 <p><b>회로도</b>에서 MOS와 핀을 놓고 배선 시작점과 끝점을 클릭하세요. 꺾이는 위치는 Space로 바꿉니다. 배선 끝이 다른 배선에 닿으면 접속됩니다. 핀 이름은 선택 후 오른쪽에서 바꾸세요. 테스트벤치에서 각 핀의 역할을 지정합니다.</p>
