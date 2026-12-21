@@ -4,7 +4,7 @@ import {layoutNets} from './connectivity.js';
 import {bounds,frameLayer} from './physical.js';
 
 const upper=s=>s.toUpperCase();
-export const markColors=['#57ffe0','#ffbd59','#ef91ff','#80c6ff','#ff8c9a','#d2f980'];
+export const markColors=['#ff5252','#ffbd59','#ef91ff','#80c6ff','#57ffe0','#d2f980'];
 
 function flatDevices(c){
   // Older hand-painted cells have no placement links. Only offer a visual
