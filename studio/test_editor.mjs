@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import {mosKey,mosParams,validParams,totalWidth,variant} from './ui/mos.js';
 import {
   retuneMOS,atCorner,bounds,canUse,matrices,nextRotation,portsOf,reorient,shapesOf,transform,unplaced,
-  measure,rulerPoint,rulerStep,LayerFilter,frameLayer
+  measure,rulerPoint,rulerStep,LayerFilter,frameLayer,tapSites
 } from './ui/physical.js';
 import {extendPath,compactPath,pathRects,pathLength,pathPin,pathPoint,checkPath,PathDraft} from './ui/path.js';
-import {viaStack,viaRects,newVias,viaSnap,viaBounds,defaultVia,checkVia,defaultWidths,adjacentLayer,minWidths} from './ui/via.js';
+import {viaStack,viaRects,newVias,viaSnap,viaBounds,defaultVia,checkVia,defaultWidths,adjacentLayer,minWidths,viaMasks,viaDraft} from './ui/via.js';
 import {nets,mosCount} from './ui/symbols.js';
 import {spacingGap,spacingChecker} from './ui/spacing.js';
 import {layoutNets} from './ui/connectivity.js';
@@ -861,6 +861,89 @@ test('MOS input and geometry keys share the 0.01 µm grid and integer finger cou
   for(const patch of [{nf:1.1},{nf:0},{nf:17},{w:.419},{l:.155},{w:NaN},{l:9}]){
     assert.ok(!validParams({...p,...patch}))
   }
+});
+
+test('contact options have unique keys, keep defaults and round-trip through generation',async()=>{
+  const size={w:1.2,l:.18,nf:4},p={...size,bodyContact:false,gateContact:false};
+  assert.deepEqual(mosParams({...size,gateContact:true,bodyContact:true}),size);
+  assert.equal(mosKey('nmos',p),'_nmos_w120_l18_f4_nb_ng');
+  assert.equal(mosKey('pmos',{...size,bodyContact:false}),'_pmos_w120_l18_f4_nb');
+  assert.equal(mosKey('pmos',{...size,gateContact:false}),'_pmos_w120_l18_f4_ng');
+  assert(!validParams({...p,gateContact:0}));assert(!validParams({...p,bodyContact:'off'}));
+  const c={devices:[{kind:'nmos',x:10,y:20,...p}],rects:[],labels:[],pins:[]};
+  const lib={nmos:drawing('nmos')};
+  const plan=await generateLayout(c,lib,'lab',async(kind,params)=>{
+    assert.equal(kind,'nmos');assert.deepEqual(params,p);
+    return {rects:[['ndiff',48,150,684,270]],labels:[]}
+  });
+  const a=plan.next;
+  assert.deepEqual(a.placements[0].params,p);
+  retuneMOS(a,'placements',0,size,{...lib,...plan.variants});
+  assert.deepEqual(mosParams(a.devices[0]),size);
+  assert.equal(a.devices[0].bodyContact,undefined);
+  assert.equal(a.devices[0].gateContact,undefined);
+  retuneMOS(a,'devices',0,p,{...lib,...plan.variants});
+  assert.deepEqual(a.placements[0].params,p);
+  assert.deepEqual((await generateLayout(a,{...lib,...plan.variants},'lab')).warnings,[])
+});
+
+test('contact-only changes keep transformed channel and S/D locations fixed in every orientation',()=>{
+  const params={w:1,l:.15,nf:1},p={...params,gateContact:false,bodyContact:false};
+  const initial=drawing('nmos'),bare={rects:[['ndiff',48,150,252,250]],labels:initial.labels.filter(a=>'DS'.includes(a[0])),
+    tapGuide:{type:'psubdiffcont',points:[[80,50]]}};
+  const lib={[mosKey('nmos',params)]:initial,[mosKey('nmos',p)]:bare};
+  for(const orient of Object.keys(matrices)){
+    const old={name:'XN',cell:'nmos',params,x:-30,y:100,orient};
+    const c={devices:[],instances:[{name:'XN',cell:'nmos',params}],placements:[{...old}]};
+    retuneMOS(c,'placements',0,p,lib);
+    const item=c.placements[0];
+    assert.deepEqual(portsOf(item,lib),portsOf(old,lib).filter(a=>'DS'.includes(a[0])));
+    assert.deepEqual(tapSites(item,lib,'psubdiffcont'),[transform(old,80,50)]);
+    assert.deepEqual(tapSites(item,lib,'nsubdiffcont'),[]);
+    assert.deepEqual(c.instances[0].params,p)
+  }
+});
+
+test('bare gate fingers need real poly and a gate contact to reach Metal1',()=>{
+  const params={w:1.2,l:.18,nf:3,bodyContact:false,gateContact:false};
+  const lib={[mosKey('nmos',params)]:{
+    rects:[0,100,200].map(x=>['poly',x-9,0,x+9,210]),
+    labels:[['G','poly',0,200],['G2','poly',100,200],['G3','poly',200,200]]
+  }};
+  const c={devices:[{kind:'nmos',x:0,y:0,layoutName:'XN',...params}],
+    placements:[{name:'XN',cell:'nmos',params,x:0,y:0}],rects:[],
+    pins:[['IN',-20,0]],labels:[['IN','metal1',0,200]]};
+  const g=()=>layoutNets(c,lib);
+  assert.equal(g().flightLines().length,3);
+  assert.equal(g().probe([],[],['poly',200,200]).source.name,'IN');
+  c.paths=[{layer:'poly',width:15,points:[[0,200],[200,200]]}];
+  assert.equal(g().flightLines().length,1);
+  c.vias=viaDraft({type:'polycont',gateStack:true,rows:1,cols:1},0,200);
+  assert.deepEqual(c.vias.map(v=>v.type),['polycont','viali']);
+  assert(c.vias.every(v=>!('gateStack' in v)));
+  assert.deepEqual(g().flightLines(),[]);assert.deepEqual(g().shorts,[]);
+  c.vias.pop();assert.equal(g().flightLines().length,1)
+});
+
+test('manual substrate taps include LI, M1 and both cuts without modifying the routing stack',()=>{
+  const v={type:'psubdiffcont',x:0,y:0,rows:1,cols:2};
+  assert.deepEqual(viaRects(v),[
+    ['locali',-48,-23,48,23],['metal1',-47,-22,47,22],['psubdiff',-54,-29,54,29],
+    ['psubdiffcont',-35,-10,-15,10],['viali',-35,-10,-15,10],
+    ['psubdiffcont',15,-10,35,10],['viali',15,-10,35,10]]);
+  assert.deepEqual(viaBounds(v),[-54,-29,54,29]);
+  assert.deepEqual(viaMasks({...v,type:'nsubdiffcont'}),['nsubdiff','nsubdiffcont','locali','viali','metal1']);
+  assert.deepEqual(viaStack('poly','metal1',[0,0]).map(v=>v.type),['polycont','viali']);
+  const c={rects:[],vias:[v],labels:[['VSS','metal1',0,0]]};
+  assert.equal(layoutNets(c).probe([],[],['locali',0,0]).source.name,'VSS');
+  assert.deepEqual(newVias(c,[{...v,type:'viali'}]),[]);
+  assert.throws(()=>newVias({vias:[{...v,type:'viali'}]},[v]));
+  const check=spacingChecker(c,{});
+  assert.deepEqual(check([],[{...v,y:300}]),[]);
+  assert.deepEqual(check([],[{...v,y:85}]),[]);
+  assert(check([],[{...v,y:84}]).some(g=>g.layer==='psubdiff'&&g.min===27));
+  assert(check([],[{...v,y:38}]).some(g=>g.layer==='viali'&&g.min===19));
+  assert(check([],[{...v,y:36}]).some(g=>g.layer==='psubdiffcont'&&g.min===17))
 });
 
 test('MOS retuning updates only the paired symbol, retains anchor, and moves actual ports',()=>{

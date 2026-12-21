@@ -3,6 +3,18 @@ from math import isfinite
 
 VERSION="sky130a-mos-1"
 KINDS=("nmos","pmos")
+CONTACTS=("bodyContact","gateContact")
+
+
+def check_contacts(p):
+    if any(type(p.get(k,True)) is not bool for k in CONTACTS):
+        raise ValueError("바디·게이트 컨택 옵션은 각각 켜거나 끄세요.")
+
+
+def params(d):
+    """Parameters of a schematic primitive, excluding its position and binding."""
+    return dict(w=d["w"],l=d["l"],nf=d.get("nf",1),
+                **{k:d[k] for k in CONTACTS if k in d})
 
 
 def grid(value,minimum,maximum):
@@ -15,8 +27,9 @@ def grid(value,minimum,maximum):
 
 
 def spec(kind,p):
-    if kind not in KINDS or not isinstance(p,dict) or set(p)!={"w","l","nf"}:
+    if kind not in KINDS or not isinstance(p,dict) or set(p).difference(CONTACTS)!={"w","l","nf"}:
         raise ValueError("MOS 인스턴스에는 W, L, nf가 필요합니다.")
+    check_contacts(p)
     nf=p["nf"]
     if type(nf) is not int or not 1<=nf<=16:
         raise ValueError("핑거 수는 1~16 사이의 정수입니다.")
@@ -26,12 +39,15 @@ def spec(kind,p):
 def key(kind,p):
     w,l,nf=spec(kind,p)
     # User cell identifiers cannot begin with an underscore.
-    return f"_{kind}_w{w}_l{l}_f{nf}"
+    suffix=("" if p.get("bodyContact",True) else "_nb")+("" if p.get("gateContact",True) else "_ng")
+    return f"_{kind}_w{w}_l{l}_f{nf}"+suffix
 
 
 def layout(kind,p):
     w,l,nf=spec(kind,p)
     pm=kind=="pmos"
+    body=p.get("bodyContact",True)
+    contacted=p.get("gateContact",True)
     diff="pdiff" if pm else "ndiff"
     tap="nsubdiff" if pm else "psubdiff"
     pitch=l+125
@@ -54,13 +70,14 @@ def layout(kind,p):
 
     if pm:
         box("nwell",-5,0,last+85,210+w)
-    # Distribute body taps along wide arrays, independent of the S rail.
-    for i in range(nf+1 if nf>1 or pitch>=800 else 1):
-        x=first+i*pitch
-        box(tap,x-35,21,x+35,79)
-        pad(x,[50],tap+"cont")
-    if nf>1 or pitch>=800:
-        box("metal1",first-20,30,last+20,70)
+    if body:
+        # Distribute body taps along wide arrays, independent of the S rail.
+        for i in range(nf+1 if nf>1 or pitch>=800 else 1):
+            x=first+i*pitch
+            box(tap,x-35,21,x+35,79)
+            pad(x,[50],tap+"cont")
+        if nf>1 or pitch>=800:
+            box("metal1",first-20,30,last+20,70)
     box(diff,first-32,150,last+32,150+w)
     # The diffusion is continuous. Even columns are S, odd columns D.
     rows=max(1,w//60)
@@ -78,18 +95,32 @@ def layout(kind,p):
         box("metal1",first+pitch-22,w+166,first+(nf if nf%2 else nf-1)*pitch+22,w+202)
 
     gate=first+pitch//2
+    labels=[["D","metal1",first+pitch,flip(y)]]
     for j in range(nf):
         x=gate+j*pitch
         left=first+63+j*pitch
+        if not contacted:
+            # Each finger ends on its own strip of poly. Keep its access point
+            # clear of the drain strap so a parent can add a contact here.
+            box("poly",left,125,left+l,w+248)
+            labels.append(["G" if not j else f"G{j+1}","poly",x,flip(w+240)])
+            continue
         box("poly",left,125,left+l,w+240)
         box("poly",x-27,w+214,x+27,w+266)
         pad(x,[w+240],"polycont")
-    if nf>1:
+    if contacted and nf>1:
         # An M1 drain route can cross this local-interconnect gate strap.
         box("locali",gate-23,w+217,gate+(nf-1)*pitch+23,w+263)
-    labels=[[name,"metal1",x,flip(v)] for name,x,v in
-            (("D",first+pitch,y),("G",gate,w+240),("S",first,y),("B",first,50))]
-    return dict(rects=rects,labels=labels,placements=[],mos=dict(kind=kind,**p))
+    if contacted:
+        labels.append(["G","metal1",gate,flip(w+240)])
+    labels.append(["S","metal1",first,flip(y)])
+    if body:
+        labels.append(["B","metal1",first,flip(50)])
+    view=dict(rects=rects,labels=labels,placements=[],mos=dict(kind=kind,**p))
+    if not body:
+        view["tapGuide"]=dict(type=tap+"cont",
+                              points=[[first+i*pitch,flip(50)] for i in range(nf+1)])
+    return view
 
 
 def device_cell(kind,p,template):
@@ -129,6 +160,10 @@ def expand(top,children,physical):
             name=inst["cell"]
             if "params" in inst:
                 p=inst["params"]
+                # Contact options affect the mask only. The schematic keeps
+                # its original four terminals and parallel transistor count.
+                if not physical:
+                    p={k:p[k] for k in ("w","l","nf")}
                 variant=key(name,p)
                 if variant not in resolved:
                     resolved[variant]=device_cell(name,p,children[name])

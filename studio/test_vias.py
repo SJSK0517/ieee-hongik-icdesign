@@ -28,6 +28,20 @@ class Vias(unittest.TestCase):
             with self.assertRaises(ValueError):
                 engine.validate(dict(self.inv,vias=vias))
 
+    def test_body_tap_geometry(self):
+        via=dict(self.via,type="psubdiffcont",x=0,y=0)
+        self.assertEqual(list(engine.via_rects(via)),[
+            ["locali",-48,-23,48,23],["metal1",-47,-22,47,22],["psubdiff",-54,-29,54,29],
+            ["psubdiffcont",-35,-10,-15,10],["viali",-35,-10,-15,10],
+            ["psubdiffcont",15,-10,35,10],["viali",15,-10,35,10]])
+        with self.assertRaises(ValueError):
+            engine.validate(dict(self.inv,vias=[dict(via,rows=8,cols=8)]*19))
+        taps=[dict(via,type="nsubdiffcont",rows=8,cols=8),dict(via,x=800)]
+        cell=dict(self.inv,placements=[],paths=[],labels=[],vias=taps,rects=[["nwell",-260,-260,260,260]])
+        with tempfile.TemporaryDirectory() as tmp:
+            r=engine.run(Path(tmp),cell,"drc","taps",self.lib)
+            self.assertEqual(r["drc"]["count"],0,r["drc"])
+
     def test_via_only_child_save_reopen_and_move(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(server,"CELLS",Path(tmp)),patch.object(server,"RUNS",Path(tmp)/"runs"):
             child=dict(self.inv,devices=[],instances=[],paths=[],rects=[],placements=[],
@@ -98,15 +112,21 @@ class Vias(unittest.TestCase):
         # In each row place a pair exactly at the UI limit, then one grid unit closer.
         rules=engine.VIA
         for delta in (0,-1):
-            paths,vias=[],[]
+            paths,vias,rects=[],[],[]
             for i,(layer,gap) in enumerate(rules["spacing"].items()):
                 w=max(60,rules["widths"][layer])
                 for y in (i*1000,i*1000+w+gap+delta):
                     paths.append(dict(layer=layer,width=w,points=[[0,y],[500,y]]))
             for i,(kind,cut) in enumerate(rules["geometry"].items()):
-                for x in (1500,1500+cut["paint"]+cut["spacing"]+delta):
+                # A complete tap has both a licon and an mcon at each site.
+                gap=cut["spacing"]
+                if "tap" in cut:
+                    gap=max(gap,rules["geometry"]["viali"]["spacing"])
+                if cut.get("tap")=="nsubdiff":
+                    rects.append(["nwell",1400,i*1000-100,1700,i*1000+100])
+                for x in (1500,1500+cut["paint"]+gap+delta):
                     vias.append(dict(type=kind,x=x,y=i*1000,cols=1,rows=1))
-            cell=dict(self.inv,placements=[],labels=[],paths=paths,vias=vias)
+            cell=dict(self.inv,placements=[],labels=[],paths=paths,vias=vias,rects=rects)
             with self.subTest(delta=delta),tempfile.TemporaryDirectory() as tmp:
                 drc=engine.run(Path(tmp),cell,"drc","spacing",self.lib)["drc"]
                 if not delta:
@@ -116,3 +136,20 @@ class Vias(unittest.TestCase):
                           for x,y,_,_ in [issue["box"]] if "spacing" in issue["reason"].lower()}
                     self.assertEqual(rows,{(False,i) for i in range(len(rules["spacing"]))}|
                                           {(True,i) for i in range(len(rules["geometry"]))},drc)
+
+    def test_tap_diffusion_spacing(self):
+        for delta in (0,-1):
+            vias=[]
+            for i,(tap,gap) in enumerate(engine.VIA["tapSpacing"].items()):
+                kind=tap+"cont"
+                size=engine.VIA["geometry"][kind]["pads"][2]
+                for x in (0,size+gap+delta):
+                    vias.append(dict(type=kind,x=x,y=500 if tap=="nsubdiff" else 0,rows=1,cols=1))
+            cell=dict(self.inv,placements=[],paths=[],labels=[],vias=vias,rects=[["nwell",-100,400,200,600]])
+            with self.subTest(delta=delta),tempfile.TemporaryDirectory() as tmp:
+                drc=engine.run(Path(tmp),cell,"drc","spacing",self.lib)["drc"]
+                if not delta:
+                    self.assertEqual(drc["count"],0,drc)
+                else:
+                    rows={round(e["box"][1]/500) for e in drc["issues"] if "diff/tap.3" in e["reason"]}
+                    self.assertEqual(rows,{0,1},drc)

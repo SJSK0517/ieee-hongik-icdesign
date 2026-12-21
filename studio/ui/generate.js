@@ -150,7 +150,7 @@ export async function generateLayout(c,lib,root,loadPCell){
         const master=lib[kind]?.mos;
         const current=old.params||master,desired=params||master;
         if(current&&desired&&mosKey(kind,mosParams(current))!==mosKey(kind,mosParams(desired)))
-          warnings.push(name+' · 기존 MOS와 W/L 또는 nf가 다릅니다.')
+          warnings.push(name+' · 기존 MOS와 W/L, nf 또는 컨택 설정이 다릅니다.')
       }
       return
     }

@@ -2,6 +2,9 @@ import rules from './via.json' with {type:'json'};
 
 // Dimensions are Magic paint rectangles on the lab's 0.01 µm grid.
 export const viaTypes=rules.cuts;
+// Body taps are standalone, outside the ordered Poly through M5 via stack.
+export const tapTypes=Object.keys(rules.geometry).filter(k=>rules.geometry[k].tap);
+export const contactTypes=[...viaTypes,...tapTypes];
 export const routingLayers=rules.layers;
 export const defaultWidths=rules.widths;
 export const minWidths=rules.minWidths;
@@ -10,8 +13,14 @@ export function adjacentLayer(layer,direction){
   if(i>=0)return rules.layers[i+direction]
 }
 export const maxSide=rules.maxSide;
-export const viaLayers=type=>rules.layers.slice(viaTypes.indexOf(type),viaTypes.indexOf(type)+2);
-export const viaMasks=via=>[...viaLayers(via.type),via.type];
+export const viaLayers=type=>tapTypes.includes(type)?['locali','metal1']:
+  rules.layers.slice(viaTypes.indexOf(type),viaTypes.indexOf(type)+2);
+export const viaMasks=({type})=>tapTypes.includes(type)?
+  [rules.geometry[type].tap,type,'locali','viali','metal1']:[...viaLayers(type),type];
+// The gate shortcut places two ordinary, individually editable vias.
+export function viaDraft({type,rows,cols,gateStack},x,y){
+  return (gateStack&&type==='polycont'?[type,'viali']:[type]).map(type=>({type,rows,cols,x,y}))
+}
 export function defaultVia(layer){
   if(viaTypes.includes(layer))return layer;
   // Keep M1 ↔ M2 as the default pair. Higher metals connect down one level.
@@ -27,15 +36,20 @@ export function viaStack(from,to,[x,y]){
 }
 
 export function viaRects({type,x,y,rows,cols}){
-  const {pitch,pads,paint}=rules.geometry[type];
+  const {pitch,pads,paint,tap}=rules.geometry[type];
   const dx=(cols-1)*pitch/2,dy=(rows-1)*pitch/2;
-  const boxes=viaLayers(type).map((layer,j)=>{
+  const layers=viaLayers(type);
+  if(tap)layers.push(tap);
+  const boxes=layers.map((layer,j)=>{
     const h=pads[j]/2;
     return [layer,x-dx-h,y-dy-h,x+dx+h,y+dy+h]
   });
   const h=paint/2;
   for(let b=y-dy;b<=y+dy;b+=pitch)
-    for(let a=x-dx;a<=x+dx;a+=pitch)boxes.push([type,a-h,b-h,a+h,b+h]);
+    for(let a=x-dx;a<=x+dx;a+=pitch){
+      boxes.push([type,a-h,b-h,a+h,b+h]);
+      if(tap)boxes.push(['viali',a-h,b-h,a+h,b+h])
+    }
   return boxes
 }
 
@@ -47,7 +61,7 @@ export function viaBounds({type,x,y,cols,rows}){
 
 export function checkVia(via){
   const {type,x,y,rows,cols}=via;
-  if(!viaTypes.includes(type)||![x,y,rows,cols].every(Number.isInteger)||
+  if(!contactTypes.includes(type)||![x,y,rows,cols].every(Number.isInteger)||
      Math.min(rows,cols)<1||Math.max(rows,cols)>maxSide)throw Error('Via 행과 열은 1~'+maxSide+' 사이의 정수입니다.');
   if(viaBounds(via).some(v=>Math.abs(v)>20000))throw Error('Via 외곽이 ±200 µm를 벗어납니다.')
 }
@@ -58,19 +72,21 @@ export function newVias(cell,candidates,skip=-1){
   const occupied=new Set(),centres=new Set(),out=[];
   const key=([type,x,y,u,v])=>[type,x+u,y+v].join();
   const centre=v=>[v.type,v.x,v.y].join();
-  for(const r of cell.rects||[])if(viaTypes.includes(r[0]))occupied.add(key(r));
+  const cutsOf=v=>viaRects(v).slice(rules.geometry[v.type].pads.length);
+  for(const r of cell.rects||[])if(contactTypes.includes(r[0]))occupied.add(key(r));
   let count=0,sites=0;
   for(const [i,via] of (cell.vias||[]).entries()){
     if(i===skip)continue;
-    count++;sites+=via.rows*via.cols;
+    const cuts=cutsOf(via);
+    count++;sites+=cuts.length;
     centres.add(centre(via));
-    for(const r of viaRects(via).slice(2))occupied.add(key(r))
+    for(const r of cuts)occupied.add(key(r))
   }
   for(const via of candidates){
     checkVia(via);
     // Even-sized arrays have no cut under their centre snap point.
     if(centres.has(centre(via)))continue;
-    const cuts=viaRects(via).slice(2).map(key);
+    const cuts=cutsOf(via).map(key);
     if(cuts.every(k=>occupied.has(k)))continue;
     if(cuts.some(k=>occupied.has(k)))throw Error('기존 Via와 일부 위치가 겹칩니다.');
     sites+=cuts.length;

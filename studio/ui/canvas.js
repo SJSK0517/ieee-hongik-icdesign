@@ -3,8 +3,8 @@ import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
 import {spacingChecker} from './spacing.js';
 import {layoutNets} from './connectivity.js';
 import {browserFor,connections,markColors,probeAt} from './probe.js';
-import {viaTypes,viaLayers,viaMasks,viaRects,viaBounds,viaSnap} from './via.js';
-import {frameLayer,itemLayer,atCorner,bounds,shapesOf,portsOf,canUse,measure,rulerPoint,rulerStep} from './physical.js';
+import {viaTypes,tapTypes,viaDraft,viaLayers,viaMasks,viaRects,viaBounds,viaSnap} from './via.js';
+import {frameLayer,itemLayer,atCorner,bounds,shapesOf,portsOf,tapSites,canUse,measure,rulerPoint,rulerStep} from './physical.js';
 import {nets,artwork} from './symbols.js';
 import {shift,handles,resize,roleOf,moveItems,paste,splitWires,instancePins,canPlace} from './edit.js';
 // World coordinates: Xschem units (Y down) and Magic lambda (Y up).
@@ -386,7 +386,9 @@ function tracePath(path,i,preview=false){
 function traceVia(via,i=-1){
  const [x,y,u,v]=viaBounds(via),selected=i>=0&&chosen('vias',i);
  if(i>=0&&s.filters.selectable(via.type))hit('vias',i,X(x),Y(v),X(u),Y(y));
- let b=viaRects(via).map(box=>painted(box)).join('');
+ const masks=viaRects(via);
+ if(tapTypes.includes(via.type))masks.unshift(...masks.splice(2,1));
+ let b=masks.map(box=>painted(box)).join('');
  if((i<0||selected)&&s.filters.visible(via.type)){
   const ink=selected?amber:teal;
   b+=rect(X(x)-2,Y(v)-2,(u-x)*z.k+4,(v-y)*z.k+4,'none',ink,
@@ -460,7 +462,8 @@ function flightWires(checks){
  count.classList.toggle('pending',links.length>0);
  button.title=['표시 중인 미배선 연결 '+links.length+'개',
   ...links.slice(0,10).map(({net,from,to})=>net.name+'  ·  '+from.name+' ↔ '+to.name),
-  ...(links.length>10?['외 '+(links.length-10)+'개']:[])].join('\n');
+  ...(links.length>10?['외 '+(links.length-10)+'개']:[]),
+  ...(checks.cell.placements?.some(p=>p.params?.bodyContact===false)?['외부 바디 탭은 점선에서 제외됩니다. LVS로 확인하세요.']:[])].join('\n');
  let b='';
  for(const {net,from,to} of links){
   const x=X(from.x),y=Y(from.y),u=X(to.x),v=Y(to.y);
@@ -559,8 +562,8 @@ function drawRouting(checks=s){
   if(s.preview)b+=dot(X(s.preview[0]),Y(s.preview[1]),4,amber)
  }else if(s.tool==='via'&&s.preview){
   const [x,y]=s.preview;
-  vias=[{...s.via,x,y}];
-  b+=traceVia(vias[0]);
+  vias=viaDraft(s.via,x,y);
+  b+=traceVias(vias);
   if(s.pathSnap)b+=line(X(x)-9,Y(y),X(x)+9,Y(y),teal)+line(X(x),Y(y)-9,X(x),Y(y)+9,teal)
  }
  overlay.innerHTML=b+spacingMarks(paths,vias,checks)+netMarks(paths,vias,checks)
@@ -595,6 +598,11 @@ function physical(checks){
  b+=flightWires(checks);
  items.forEach((p,i)=>{
   if(chosen('placements',i)||s.levels===0||z.k>.56||s.tool==='path'||s.tool==='via'||(s.layouts[p.cell].mos&&z.k>=.38))b+=maskPorts(p)
+  if(s.tool==='via'&&tapTypes.includes(s.via.type)&&s.filters.visible(s.via.type)){
+   for(const [x,y] of tapSites(p,s.layouts,s.via.type)){
+    b+=rect(X(x)-7,Y(y)-7,14,14,'#102230',teal,'data-tap-site="" fill-opacity=".45" stroke-width="1.6" stroke-dasharray="3 2"')
+   }
+  }
  });
  if(s.tool==='instance'&&s.master&&s.preview){
   const draft=atCorner(s.master,s.layouts,...s.preview,s.orient,s.mosDraft);
@@ -906,10 +914,13 @@ function snapped(screen,e){
  if(layout()&&(s.tool==='path'||s.tool==='via')){
   const raw=world(...screen),c=s.cell;
   const ports=c.labels.concat((c.placements||[]).flatMap(p=>portsOf(p,s.layouts)));
+  if(s.tool==='via'&&tapTypes.includes(s.via.type)&&s.filters.visible(s.via.type)){
+   for(const p of c.placements||[])for(const [x,y] of tapSites(p,s.layouts,s.via.type))ports.push(['','metal1',x,y])
+  }
   for(const via of c.vias||[])if(s.filters.visible(via.type)){
    for(const layer of viaLayers(via.type))ports.push(['',layer,via.x,via.y])
   }
-  const layers=(s.tool==='via'?viaLayers(s.via.type):[s.layer]).filter(l=>s.filters.visible(l));
+  const layers=(s.tool==='via'?s.via.gateStack?['poly','locali','metal1']:viaLayers(s.via.type):[s.layer]).filter(l=>s.filters.visible(l));
   let near=null;
   if(!e?.altKey)for(const layer of layers){
    const point=pathPin(raw,z.k,ports,c.paths||[],layer);

@@ -1,4 +1,4 @@
-import {variant,partner} from './mos.js';
+import {variant,partner,contactFields} from './mos.js';
 // Display filters belong to the editor, never to the cell or its undo history.
 // An instance frame is picked as a unit. Its masks and ports keep their own layers.
 export const frameLayer='@frames';
@@ -58,6 +58,11 @@ export function canUse(lib,root,name,seen=new Set()){
 export function portsOf(item,lib){
   return lib[variant(item)].labels.map(([pin,layer,x,y])=>[pin,layer,...transform(item,x,y)])
 }
+// Optional snap guides for manual well/substrate taps. They are never ports.
+export function tapSites(item,lib,type){
+  const guide=lib[variant(item)].tapGuide;
+  return guide&&guide.type===type?guide.points.map(([x,y])=>transform(item,x,y)):[]
+}
 // Saved cell views are immutable for the lifetime of one library response.
 const boundsCache=new WeakMap();
 export function bounds(item,lib){
@@ -92,11 +97,21 @@ export function retuneMOS(c,key,i,params,lib){
   const symbol=key==='instances'?a:placement&&partner(c,placement,'placements');
   const device=key==='devices'?a:placement&&c.devices.find(d=>d.layoutName===placement.name&&d.kind===placement.cell);
   if(placement){
-    const [x,y]=bounds(placement,lib);
-    Object.assign(placement,atCorner(placement.cell,lib,x,y,placement.orient,params))
+    const old=placement.params||lib[placement.cell].mos;
+    // Changing only contacts may shrink the box. Keep diffusion and the
+    // source/drain access points fixed, including for mirrored placements.
+    if(old&&old.w===params.w&&old.l===params.l&&(old.nf??1)===params.nf){
+      placement.params={...params}
+    }else{
+      const [x,y]=bounds(placement,lib);
+      Object.assign(placement,atCorner(placement.cell,lib,x,y,placement.orient,params))
+    }
   }
   if(symbol)symbol.params={...params};
-  if(device)Object.assign(device,params)
+  if(device){
+    for(const k of contactFields)delete device[k];
+    Object.assign(device,params)
+  }
 }
 export function nextRotation(orient='R0'){
   const [a,b,c,d]=matrices[orient];

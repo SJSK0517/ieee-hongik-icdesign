@@ -22,7 +22,7 @@ class MOS(unittest.TestCase):
         self.assertEqual(pcell.key("nmos",p),"_nmos_w120_l18_f4")
         for bad in (dict(w=.41),dict(w=10.01),dict(w=float("nan")),dict(l=.155),
                     dict(l=.14),dict(l=8.1),dict(nf=0),dict(nf=True),dict(nf=1.5),
-                    dict(nf=17),dict(extra=1)):
+                    dict(nf=17),dict(bodyContact=0),dict(gateContact="off"),dict(extra=1)):
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 server.process("pcell",dict(name="pmos",params=dict(p,**bad)))
         for name in ("inv","PMOS"):
@@ -33,6 +33,97 @@ class MOS(unittest.TestCase):
             cell[field][0]["params"]["nf"]=0
             with self.assertRaises(ValueError):
                 engine.validate(cell)
+
+    def test_contact_variants(self):
+        for kind in pcell.KINDS:
+            p=dict(w=1.2,l=.18,nf=4)
+            base=pcell.layout(kind,p)
+            explicit=dict(p,bodyContact=True,gateContact=True)
+            self.assertEqual(pcell.key(kind,p),pcell.key(kind,explicit))
+            self.assertEqual(base["rects"],pcell.layout(kind,explicit)["rects"])
+            keys=set()
+            for body in (True,False):
+                for gate in (True,False):
+                    q=dict(p,bodyContact=body,gateContact=gate)
+                    view=pcell.layout(kind,q)
+                    keys.add(pcell.key(kind,q))
+                    masks=[r[0] for r in view["rects"]]
+                    ports={a[0]:a[1:] for a in view["labels"]}
+                    self.assertEqual("nwell" in masks,kind=="pmos")
+                    self.assertEqual("B" in ports,body)
+                    self.assertEqual("tapGuide" in view,not body)
+                    tap="nsubdiff" if kind=="pmos" else "psubdiff"
+                    self.assertEqual(masks.count(tap),5 if body else 0)
+                    self.assertEqual(masks.count(tap+"cont"),5 if body else 0)
+                    self.assertEqual(masks.count("polycont"),4 if gate else 0)
+                    self.assertEqual(masks.count("poly"),8 if gate else 4)
+                    self.assertEqual(ports["G"][0],"metal1" if gate else "poly")
+                    self.assertEqual([k for k in ports if k.startswith("G")],
+                                     ["G"] if gate else ["G","G2","G3","G4"])
+                    for name,layer,x,y in view["labels"]:
+                        self.assertTrue(any(k==layer and a<=x<=u and b<=y<=v
+                                            for k,a,b,u,v in view["rects"]),name)
+                        if name in ("D","S"):
+                            self.assertIn([name,layer,x,y],base["labels"])
+            self.assertEqual(len(keys),4)
+        raw=deepcopy(self.lib["inv"])
+        raw["devices"][0]["bodyContact"]="off"
+        with self.assertRaises(ValueError):
+            engine.validate(raw)
+
+    def test_external_contacts(self):
+        c=deepcopy(self.inv)
+        for item in c["instances"]+c["placements"]:
+            item["params"].update(bodyContact=False,gateContact=False)
+        # The saved schematic and SPICE retain all four terminals. Use one
+        # tap for each supply and one contact for each separately wired row.
+        c["vias"]=[dict(type=cut,x=80,y=y,rows=1,cols=1)
+                   for cut,y in (("psubdiffcont",50),("nsubdiffcont",870))]
+        for y,nf in ((360,4),(520,3)):
+            c["paths"].append(dict(layer="poly",width=15,points=[[151,y],[151+143*(nf-1),y]]))
+            for cut in ("polycont","viali"):
+                c["vias"].append(dict(type=cut,x=151,y=y,rows=1,cols=1))
+        with tempfile.TemporaryDirectory() as tmp,tempfile.TemporaryDirectory() as fresh:
+            folder=Path(tmp)
+            result=engine.run(folder,c,"all","manual",self.lib)
+            self.assertEqual(result["drc"]["count"],0)
+            self.assertTrue(result["lvs"]["match"])
+            self.assertGreater(result["sim"]["dc"][0][2],1.7)
+            self.assertIn("hc__nmos_w120_l18_f4_nb_ng",gds_uses(folder/"design.gds")["design"])
+            count,pins,lvs=readback(folder,Path(fresh))
+            self.assertEqual(count,0)
+            self.assertEqual(pins,{"IN","OUT","VDD","VSS"})
+            self.assertTrue(lvs["match"],lvs)
+        for missing in ("gate","tap"):
+            broken=deepcopy(c)
+            if missing=="gate":
+                broken["paths"].pop()
+            else:
+                del broken["vias"][1]  # N-well tap
+            with self.subTest(missing=missing),tempfile.TemporaryDirectory() as tmp:
+                result=engine.run(Path(tmp),broken,"lvs","manual",self.lib)
+                self.assertFalse(result["lvs"]["match"])
+                self.assertEqual(result["drc"]["count"]>0,missing=="tap")
+
+    def test_contact_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(server,"CELLS",Path(tmp)),patch.object(server,"RUNS",Path(tmp)/"runs"):
+            for kind in pcell.KINDS:
+                server.process("save",dict(name=kind,cell=self.lib[kind]))
+            c=deepcopy(self.inv)
+            for field in ("instances","placements"):
+                c[field][0]["params"]["bodyContact"]=False
+                c[field][1]["params"]["gateContact"]=False
+            server.process("save",dict(name="mixed",cell=c))
+            state=server.process("open",dict(name="mixed"))
+            self.assertEqual(state["cell"],c)
+            self.assertIn("_pmos_w160_l18_f3_nb",state["layouts"])
+            self.assertIn("_nmos_w120_l18_f4_ng",state["layouts"])
+            primitive=deepcopy(self.lib["inv"])
+            primitive["devices"][1].update(bodyContact=False,gateContact=False,nf=3)
+            state=server.process("save",dict(name="raw",cell=primitive))
+            key=pcell.key("nmos",pcell.params(primitive["devices"][1]))
+            self.assertTrue(key.endswith("_nb_ng"))
+            self.assertIn(key,state["layouts"])
 
     def test_boundary_geometry(self):
         for kind in pcell.KINDS:

@@ -3,10 +3,13 @@
   "widths": {"metal1":40, "metal2":44, "metal3":50, "metal4":50, "metal5":200, "locali":30, "poly":15},
   "minWidths": {"metal1":14, "metal2":14, "metal3":30, "metal4":30, "metal5":160, "locali":17, "poly":15},
   "spacing": {"metal1":14, "metal2":14, "metal3":30, "metal4":30, "metal5":160, "locali":17, "poly":21},
+  "tapSpacing": {"psubdiff":27, "nsubdiff":27},
   "wideAbove": 300,
   "wideSpacing": {"metal1":28, "metal2":28, "metal3":40, "metal4":40},
   "cuts": ["polycont", "viali", "via1", "via2", "via3", "via4"],
   "geometry": {
+    "psubdiffcont": {"tap":"psubdiff", "paint":20, "spacing":17, "pitch":50, "pads":[46,44,58]},
+    "nsubdiffcont": {"tap":"nsubdiff", "paint":20, "spacing":17, "pitch":50, "pads":[46,44,58]},
     "polycont": {"paint":20,  "spacing":17, "pitch":50,  "pads":[54,44]},
     "viali":    {"paint":20,  "spacing":19, "pitch":50,  "pads":[44,44]},
     "via1":     {"paint":28,  "spacing":6,  "pitch":50,  "pads":[44,44]},

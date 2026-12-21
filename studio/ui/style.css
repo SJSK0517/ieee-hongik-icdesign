@@ -130,6 +130,8 @@ nav .on{color:var(--blue);border-color:var(--blue)}
 #sidebar{border-left:1px solid var(--line);overflow:hidden}
 #inspector{flex:1 1 auto;overflow:auto;min-height:0}
 #layers{display:flex;flex-direction:column;max-height:68%;flex:none;border-top:1px solid #ccd7e4}
+#sidebar:has(#mosEditor) #layers{max-height:clamp(140px,100% - 590px,36%)}
+#sidebar:has(#viaType) #layers{max-height:min(58%,100% - 275px)}
 #layers h3{margin:0;padding:8px 10px;gap:4px}
 #layers h3 button{font-size:11px;padding:3px 7px;color:#405772}
 #layers #foldLayers{width:24px;height:24px;display:grid;place-items:center;padding:0}
@@ -355,6 +357,14 @@ h2{margin-top:0}
 #mosEditor{margin:9px 0;border-top:1px solid #e3eaf2;padding-top:4px}
 #mosEditor input{width:45%;font:13px var(--mono)}
 #mosEditor input:invalid{border-color:#bd3140;background:#fff4f3}
+.mos-contacts,.contact-actions{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.mos-contacts label,.contact-actions button{display:flex;align-items:center;justify-content:center;gap:5px;flex:1;white-space:nowrap;padding:6px 4px;font-size:12px;cursor:pointer}
+.mos-contacts label{border:1px solid #c9d5e3;border-radius:5px;color:#53647e}
+.mos-contacts label:has(:checked){background:#e8f8f4;border-color:#91d9ca;color:#0a665a}
+#mosEditor .mos-contacts input{width:14px;height:14px;accent-color:#087968;margin:0}
+.contact-actions button{border-color:#accaff;background:#f5f9ff;color:#115dc3}
+.via-stack:has(>span:nth-of-type(3)){font-size:11px;gap:3px}
+.via-stack:has(>span:nth-of-type(3)) .sw{width:8px;height:8px}
 #totalWidth{color:#1261cd;font:600 14px var(--mono)}
 #mosError{color:#ae303c;font-size:12px;line-height:1.5}
 #mosPreview:not(:empty){display:grid;place-items:center;gap:5px;background:#101c2d;border-radius:7px;padding:9px;margin-top:6px}

@@ -1,5 +1,5 @@
 import {pathLayers,pathLength,PathDraft,checkPath} from './path.js';
-import {viaTypes,viaLayers,viaMasks,viaStack,viaBounds,defaultVia,maxSide,newVias,
+import {viaTypes,tapTypes,contactTypes,viaDraft,viaLayers,viaMasks,viaStack,viaBounds,defaultVia,maxSide,newVias,
  adjacentLayer,defaultWidths,minWidths} from './via.js';
 import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} from './mos.js';
 import {LayerFilter,frameLayer,matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
@@ -341,19 +341,33 @@ function setMaster(name,source='',device=null){
  const peer=partner(s.cell,{cell:name,name:id},uses());
  s.mosDraft=device!==null?mosParams(s.cell.devices[device]):mosOf(peer||{cell:name})
 }
+function contactHint(kind,p){
+ const options=[];
+ if(p.bodyContact===false)options.push(kind==='pmos'?'N-well 안에 N+ 탭을 놓으세요.':'기판에 P+ 탭을 놓으세요.');
+ if(p.gateContact===false)options.push(p.nf>1?'각 G 폴리를 연결하고 컨택을 놓으세요.':'G 폴리에 컨택을 놓으세요.');
+ if(!options.length)return '';
+ const manual=isLayout()&&s.sel?.key==='placements';
+ const button=(type,name)=>'<button data-contact="'+type+'">'+name+'</button>';
+ const actions=(p.bodyContact===false?kind==='pmos'?button('nsubdiffcont','N+ 탭 놓기'):button('psubdiffcont','P+ 탭 놓기'):'')+
+  (p.gateContact===false?button('gate','게이트 → M1'):'');
+ return (manual?'<div class="contact-actions">'+actions+'</div>':'')+
+  note(options.join(' ')+(manual?'':' 레이아웃에서 O로 배치합니다.'))
+}
 function mosPanel(kind,p,linked=false){
  const view=validParams(p)&&s.layouts[mosKey(kind,p)];
  const hint=linked?'회로도와 레이아웃이 함께 바뀝니다. 변경 후 상위 배선을 확인하세요.':
-  'W는 핑거 하나의 폭입니다. D · G · S · B는 metal1 포트입니다.';
+  'W는 핑거 하나의 폭입니다. D와 S는 Metal1에 연결됩니다.';
  return '<div id="mosEditor" data-kind="'+kind+'">'+mosInputs(p)+
   '<div class="field">총 W <b id="totalWidth">'+totalWidth(p)+' µm</b></div>'+
-  '<div id="mosError" role="alert"></div><div id="mosPreview">'+(view?mosPreview(view,colors):'')+'</div>'+note(hint)+'</div>'
+  '<div id="mosError" role="alert"></div><div id="mosPreview">'+(view?mosPreview(view,colors):'')+'</div>'+
+  '<div id="contactHint">'+contactHint(kind,p)+'</div>'+note(hint)+'</div>'
 }
 // Keep the most recent request only. Slow previews must never edit a new selection.
 let mosPending,mosRequest=0;
 async function editMOS(input){
  const root=$('mosEditor'),name=root.dataset.kind,id=++mosRequest;
- const params=Object.fromEntries([...root.querySelectorAll('input')].map(el=>[el.dataset.mos,el.valueAsNumber]));
+ const params=mosParams(Object.fromEntries([...root.querySelectorAll('[data-mos]')].map(el=>
+  [el.dataset.mos,el.type==='checkbox'?el.checked:el.valueAsNumber])));
  const valid=validParams(params);
  $('totalWidth').textContent=valid?totalWidth(params)+' µm':'—';
  $('mosError').textContent=valid?'':'W 0.42~10 µm · L 0.15~8 µm (0.01 단위) · nf 1~16 정수';
@@ -366,8 +380,10 @@ async function editMOS(input){
    s.layouts[key]=data.layout
   }
   $('mosPreview').innerHTML=mosPreview(s.layouts[key],colors);
+  $('contactHint').innerHTML=contactHint(name,params);
   if(s.tool==='instance'){s.mosDraft=params;draw();return}
   const {key:field,i}=s.sel;
+  if(input.type==='checkbox')input.editing=false;
   change(c=>retuneMOS(c,field,i,params,s.layouts),s.selection,input)
  }catch(e){
   if(id===mosRequest&&root.isConnected)$('mosError').textContent=e.message
@@ -456,6 +472,7 @@ function generationResult(){
  panel.innerHTML='<div class="generationTitle"><strong>'+heading+'</strong><button id="closeGeneration" aria-label="생성 결과 닫기">×</button></div>'+
   (count?'<div>MOS '+r.mos+' · 하위 셀 '+r.children+' · 포트 '+r.ports+'</div>':'')+
   (r.kept?'<div>기존 배치 '+r.kept+'개 유지</div>':'')+warnings+
+  (s.cell.placements?.some(a=>a.params?.bodyContact===false)?'<div>외부 바디 탭 연결은 LVS로 확인하세요.</div>':'')+
   (count?'<div>P 배선 · Ctrl+Z 일괄 취소</div>':'<button id="practiceCopy">회로도만 복제해 실습 →</button>')+
   (!s.flightLines?'<div>Flight Line 표시가 꺼져 있습니다.</div>':'')+
   (!filters.visible('metal1')||!filters.visible(frameLayer)?'<button id="revealGenerated">Metal1과 인스턴스 표시</button>':'')
@@ -592,7 +609,7 @@ function tool(mode){
  if(!['select','stretch'].includes(mode))s.sel=null;
  s.route=new PathDraft();s.pathSnap=false;s.mosDraft=null;s.deviceIndex=null;
  if(mode==='path'&&!pathLayers.includes(s.layer))s.layer='metal1';
- if(mode==='via')s.via.type=defaultVia(s.layer);
+ if(mode==='via')s.via={type:tapTypes.includes(s.layer)?s.layer:defaultVia(s.layer),rows:s.via.rows,cols:s.via.cols};
  if(['ruler','path','via'].includes(mode))$('inspector').scrollTop=0;
  if(mode==='instance'){
   const list=masters();
@@ -742,7 +759,7 @@ $('layerTable').addEventListener('change',e=>{
 $('isolateLayer').onclick=()=>{
  if(s.tool==='via'){
   filters.isolate(s.via.type);
-  for(const layer of viaLayers(s.via.type))filters.setEnabled('hidden',layer,true)
+  for(const v of viaDraft(s.via,0,0))for(const layer of viaMasks(v))filters.setEnabled('hidden',layer,true)
  }else filters.isolate(s.layer);
  applyFilters()
 };
@@ -820,25 +837,40 @@ const note=v=>'<div class="detail">'+esc(v)+'</div>';
 const field=(title,id,val,min,max,step)=>'<label class="field">'+title+'<input type="number" min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'" data-field="'+id+'"></label>';
 function viaPanel(v,editing=false){
  const [left,bottom,right,top]=viaBounds({...v,x:0,y:0});
- const swatch=layer=>'<span><i class="sw" style="background:'+colors[layer]+'"></i>'+layer+'</span>';
+ const swatch=layer=>'<span title="'+layer+'"><i class="sw" style="background:'+colors[layer]+'"></i>'+
+   ({psubdiff:'P+',nsubdiff:'N+'}[layer]||layer)+'</span>';
  const count=(k,label)=>'<label>'+label+'<input type="number" data-via="'+k+'" min="1" max="'+maxSide+
    '" step="1" required value="'+v[k]+'"></label>';
  const names={metal1:'M1',metal2:'M2',metal3:'M3',metal4:'M4',metal5:'M5',locali:'LI',poly:'Poly'};
- const types=viaTypes.slice().reverse().map(type=>'<option value="'+type+'" '+(type===v.type?'selected':'')+'>'+
-   type+' · '+viaLayers(type).map(l=>names[l]).join(' ↔ ')+'</option>').join('');
- const stacked=editing?viaTypes.filter(type=>s.cell.vias.some(a=>a.x===v.x&&a.y===v.y&&a.type===type)):[];
+ const special={gate:'게이트 · Poly → M1',psubdiffcont:'NMOS 바디 · P+ → M1',nsubdiffcont:'PMOS 바디 · N+ → M1'};
+ const choice=v.gateStack?'gate':v.type;
+ const option=type=>'<option value="'+type+'" '+(type===choice?'selected':'')+'>'+
+  (special[type]||type+' · '+viaLayers(type).map(l=>names[l]).join(' ↔ '))+'</option>';
+ const types=viaTypes.slice().reverse().map(option).join('')+'<optgroup label="MOS 컨택">'+
+  (editing?'':option('gate'))+tapTypes.map(option).join('')+'</optgroup>';
+ const stacked=editing?contactTypes.filter(type=>s.cell.vias.some(a=>a.x===v.x&&a.y===v.y&&a.type===type)):[];
+ const tap=tapTypes.includes(v.type),layers=v.gateStack?['poly','locali','metal1']:viaLayers(v.type);
+ if(tap)layers.unshift(viaMasks(v)[0]);
+ const help=tap?(v.type==='psubdiffcont'?'N-well 바깥 P형 기판':'PMOS의 N-well 안')+
+  '에 놓으세요. 점선은 탭 추천 위치입니다. Alt로 스냅을 끕니다.':
+  v.gateStack?'G 폴리 위를 클릭하면 polycont와 viali가 함께 생깁니다. 여러 게이트는 직접 연결하세요.':
+  '양쪽 레이어의 패드도 함께 배치합니다. 배선과 포트에 자동으로 붙습니다.';
  return '<select id="viaType" data-via="type" aria-label="Via 종류">'+types+'</select>'+
-  '<div class="via-stack">'+viaLayers(v.type).map(swatch).join('<b>↔</b>')+'</div>'+
+  '<div class="via-stack">'+layers.map(swatch).join('<b>↔</b>')+'</div>'+
   (stacked.length>1?note(stacked.join(' · ')+'\nAlt+클릭으로 겹친 도형을 차례로 선택하세요.'):'')+
   '<div class="via-grid">'+count('rows','행')+count('cols','열')+'</div>'+
   info('외곽 크기',((right-left)/100).toFixed(2)+' × '+((top-bottom)/100).toFixed(2)+' µm')+
   (editing?field('중심 X (µm)','x',v.x/100,-200,200,.01)+field('중심 Y (µm)','y',v.y/100,-200,200,.01):
-   note('양쪽 레이어의 패드도 함께 배치합니다. 배선과 포트에 자동으로 붙습니다.'))
+   note(help))
 }
-function viaEditable(via){return viaMasks(via).every(allowDrawing)}
+function viaEditable(via){return viaDraft(via,0,0).every(v=>viaMasks(v).every(allowDrawing))}
 function editVia(key,value){
  const placing=s.tool==='via',i=s.sel?.i;
  const via={...(placing?s.via:s.cell.vias[i]),[key]:value};
+ if(placing&&key==='type'){
+  via.gateStack=value==='gate';
+  if(via.gateStack)via.type='polycont'
+ }
  if(!viaEditable(via)){render();return}
  if(placing){
   s.via=via;s.preview=null;render()
@@ -848,11 +880,11 @@ function editVia(key,value){
  })
 }
 function placeVia(x,y){
- const via={...s.via,x,y};
- if(!viaEditable(via))return;
+ if(!viaEditable(s.via))return;
  change(c=>{
-  if(!newVias(c,[via]).length)throw Error('이 위치에 같은 Via가 있습니다.');
-  c.vias??=[];c.vias.push(via);s.preview=null
+  const additions=newVias(c,viaDraft(s.via,x,y));
+  if(!additions.length)throw Error('이 위치에 같은 Via가 있습니다.');
+  c.vias??=[];c.vias.push(...additions);s.preview=null
  },null)
 }
 function useVia(){
@@ -1144,6 +1176,12 @@ document.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el||s.busy)return;
  const d=el.dataset;
  if(el.id==='showMOS'){await mosPending;if(el.isConnected)showMOS();return}
+ if(d.contact){
+  await mosPending;if(!el.isConnected||s.busy||$('mosError')?.textContent)return;
+  const via={type:d.contact==='gate'?'polycont':d.contact,gateStack:d.contact==='gate',rows:1,cols:1};
+  if(!viaEditable(via))return;
+  tool('via');s.via=via;render();$('canvas').focus();return
+ }
  if(d.view==='probe'&&s.probing){tool('mark');return}
  if(d.view)view(d.view);
  if(d.editor)view(d.editor);
@@ -1186,7 +1224,7 @@ document.addEventListener('click',async e=>{
   if(s.tool==='path'){
    if(pathLayers.includes(d.layer))editPath('layer',d.layer);
    else toast('Path에는 metal1~metal5, locali, poly를 사용하세요. Esc로 종료합니다.')
-  }else if(s.tool==='via'&&viaTypes.includes(d.layer)){
+  }else if(s.tool==='via'&&contactTypes.includes(d.layer)){
    editVia('type',d.layer)
   }else{s.layer=d.layer;if(s.tool==='label')render();else tool('rect')}
  }
@@ -1288,7 +1326,7 @@ document.addEventListener('keydown',e=>{
  const k=/^Key[A-Z]$/.test(e.code)?e.code.slice(3).toLowerCase():e.key.toLowerCase();
  if(e.ctrlKey&&['s','enter'].includes(k)){e.preventDefault();e.target.blur();k==='s'?wait(save):run('all');return}
  if(e.target.dataset.filter&&k===' ')return;
- if(!e.target.dataset.filter&&['INPUT','SELECT'].includes(e.target.tagName)){
+ if(!e.target.dataset.filter&&e.target.type!=='checkbox'&&['INPUT','SELECT'].includes(e.target.tagName)){
   if(k==='enter'||k==='escape'){
    e.preventDefault();
    if(k==='escape'&&e.target.id==='rename')e.target.value=s.cell[s.sel.key][s.sel.i][0];

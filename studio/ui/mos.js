@@ -1,12 +1,20 @@
 // W is the width of ONE finger. Match pcell.key and the editor's 10 nm grid.
-export const mosKey=(kind,p)=>'_'+kind+'_w'+Math.round(p.w*100)+'_l'+Math.round(p.l*100)+'_f'+p.nf;
-export const mosParams=d=>({w:d.w,l:d.l,nf:d.nf??1});
+export const contactFields=['bodyContact','gateContact'];
+export const mosKey=(kind,p)=>'_'+kind+'_w'+Math.round(p.w*100)+'_l'+Math.round(p.l*100)+'_f'+p.nf+
+  (p.bodyContact===false?'_nb':'')+(p.gateContact===false?'_ng':'');
+// Omit defaults so old cells and their cached PCells retain their identity.
+export function mosParams(d){
+  const p={w:d.w,l:d.l,nf:d.nf??1};
+  for(const k of contactFields)if(d[k]!==undefined&&d[k]!==true)p[k]=d[k];
+  return p
+}
 export const totalWidth=p=>(p.w*(p.nf??1)).toFixed(2);
 export const mosLabel=p=>'W '+p.w+'  L '+p.l+'  nf '+(p.nf??1);
 export const variant=item=>item.params?mosKey(item.cell,item.params):item.cell;
 export const fields=[['w','W / finger (µm)',.42,10,.01],['l','L (µm)',.15,8,.01],['nf','Fingers (nf)',1,16,1]];
 export function validParams(p){
- return fields.every(([k,,min,max,step])=>Number.isFinite(p[k])&&p[k]>=min&&p[k]<=max&&
+  return contactFields.every(k=>p[k]===undefined||typeof p[k]==='boolean')&&
+    fields.every(([k,,min,max,step])=>Number.isFinite(p[k])&&p[k]>=min&&p[k]<=max&&
    Math.abs(p[k]/step-Math.round(p[k]/step))<1e-7)
 }
 export function partner(cell,item,key){
@@ -16,8 +24,11 @@ export function partner(cell,item,key){
   a.cell===item.cell&&a.name.toUpperCase()===item.name.toUpperCase())
 }
 export function mosInputs(p){
+  const check=(k,name)=>'<label><input type="checkbox" data-mos="'+k+'" '+(p[k]===false?'':'checked')+'>'+name+'</label>';
  return fields.map(([k,label,min,max,step])=>'<label class="field">'+label+
-  '<input data-mos="'+k+'" type="number" min="'+min+'" max="'+max+'" step="'+step+'" required value="'+p[k]+'"></label>').join('')
+  '<input data-mos="'+k+'" type="number" min="'+min+'" max="'+max+'" step="'+step+'" required value="'+p[k]+'"></label>').join('')+
+  '<div class="mos-contacts" role="group" aria-label="MOS에 포함할 컨택">'+
+  check('bodyContact','바디 컨택')+check('gateContact','게이트 컨택')+'</div>'
 }
 
 export function mosPreview(view,colors){

@@ -163,7 +163,9 @@ export function layoutNets(cell,layouts={},symbols={}){
   for(const [name,layer,x,y] of cell.labels||[])terminal(name,layer,x,y,labels.get(upper(name)),true);
   for(const item of cell.placements||[]){
     for(const [pin,layer,x,y] of portsOf(item,layouts)){
-      terminal(item.name+'.'+pin,layer,x,y,portSignal(item,pin))
+      // Bare fingers share a schematic gate, but each poly must be wired.
+      const gate=item.params?.gateContact===false&&layer==='poly'&&/^G\d*$/.test(pin);
+      terminal(item.name+'.'+pin,layer,x,y,portSignal(item,gate?'G':pin))
     }
   }
   for(const item of cell.placements||[]){

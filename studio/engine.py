@@ -49,19 +49,26 @@ def path_rects(path):
 
 
 def via_rects(via):
-    """Paint both landing pads and one cut per array site, centred on x,y."""
-    i=VIA["cuts"].index(via["type"])
+    """A body tap includes diffusion, LI and M1, with two cuts per site."""
     geometry=VIA["geometry"][via["type"]]
+    tap=geometry.get("tap")
+    if tap:
+        layers=("locali","metal1",tap)
+    else:
+        i=VIA["cuts"].index(via["type"])
+        layers=VIA["layers"][i:i+2]
     pitch=geometry["pitch"]
     x,y=via["x"],via["y"]
     dx,dy=(via["cols"]-1)*pitch//2,(via["rows"]-1)*pitch//2
-    for j,size in enumerate(geometry["pads"],start=i):
+    for layer,size in zip(layers,geometry["pads"]):
         half=size//2
-        yield [VIA["layers"][j],x-dx-half,y-dy-half,x+dx+half,y+dy+half]
+        yield [layer,x-dx-half,y-dy-half,x+dx+half,y+dy+half]
     h=geometry["paint"]//2
     for cy in range(y-dy,y+dy+1,pitch):
         for cx in range(x-dx,x+dx+1,pitch):
             yield [via["type"],cx-h,cy-h,cx+h,cy+h]
+            if tap:
+                yield ["viali",cx-h,cy-h,cx+h,cy+h]
 
 
 def layout_rects(c):
@@ -82,6 +89,7 @@ def validate(c):
         number(d["w"],.42,10)
         number(d["l"],.15,8)
         require(type(d.get("nf",1)) is int and 1<=d.get("nf",1)<=16,"MOS 핑거 수 오류")
+        pcell.check_contacts(d)
         if "layoutName" in d:
             require(hierarchy.INSTANCE_NAME.fullmatch(d["layoutName"]),"연결된 MOS 이름 오류")
     for x,y,u,v in c["wires"]:
@@ -121,11 +129,11 @@ def validate(c):
     cuts=0
     for via in vias:
         require(isinstance(via,dict) and set(via)=={"type","x","y","rows","cols"}
-                and via["type"] in VIA["cuts"],"Via 종류 또는 형식 오류")
+                and isinstance(via["type"],str) and via["type"] in VIA["geometry"],"Via 종류 또는 형식 오류")
         coords([via["x"],via["y"]])
         require(all(type(via[k]) is int and 1<=via[k]<=VIA["maxSide"] for k in ("rows","cols")),
                 "Via 행·열 수 오류")
-        cuts+=via["rows"]*via["cols"]
+        cuts+=via["rows"]*via["cols"]*(2 if "tap" in VIA["geometry"][via["type"]] else 1)
         require(cuts<=VIA["maxCuts"],"Via 컷 개수 초과")
     for layer,x,y,u,v in layout_rects(c):
         coords([x,y,u,v])

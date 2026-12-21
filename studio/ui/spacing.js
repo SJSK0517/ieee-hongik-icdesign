@@ -4,6 +4,7 @@ import {pathRects} from './path.js';
 import {viaRects} from './via.js';
 import {shapesOf} from './physical.js';
 
+const spacing={...rules.spacing,...rules.tapSpacing};
 const wide=r=>Math.min(r[3]-r[1],r[4]-r[2])>rules.wideAbove;
 const cut=layer=>Object.hasOwn(rules.geometry,layer);
 
@@ -12,7 +13,7 @@ export function spacingGap(a,b){
   const layer=a[0];
   if(layer!==b[0])return;
   const isCut=cut(layer);
-  let min=isCut?rules.geometry[layer].spacing:rules.spacing[layer];
+  let min=isCut?rules.geometry[layer].spacing:spacing[layer];
   if(!min)return;
   if(rules.wideSpacing[layer]&&(wide(a)||wide(b)))min=rules.wideSpacing[layer];
   const x=Math.max(a[1],b[1]),y=Math.max(a[2],b[2]);
@@ -64,7 +65,7 @@ function group(rects){
   const layers=new Map();
   for(const r of rects){
     const name=r[0];
-    if(!rules.spacing[name]&&!cut(name))continue;
+    if(!spacing[name]&&!cut(name))continue;
     if(!layers.has(name))layers.set(name,[]);
     layers.get(name).push(r)
   }
@@ -80,7 +81,7 @@ export function makeIndex(rects){
     const right=[];
     rows.sort((a,b)=>a[1]-b[1]);
     for(const r of rows)right.push(Math.max(right.at(-1)??-Infinity,r[3]));
-    const radius=rules.wideSpacing[layer]??rules.spacing[layer]??rules.geometry[layer].spacing;
+    const radius=rules.wideSpacing[layer]??spacing[layer]??rules.geometry[layer].spacing;
     index.set(layer,([,x,y,u,v])=>{
       let lo=0,hi=rows.length;
       while(lo<hi){
@@ -110,7 +111,7 @@ function inspect(index,proposed,existing){
   };
   for(const a of proposed){
     const layer=a[0],near=index.get(layer)?.(a)||[];
-    if(draft)near.push(...draft.get(layer)(a));
+    if(draft?.has(layer))near.push(...draft.get(layer)(a));
     seen.add(a);
     for(const b of near){
       if(seen.has(b))continue;

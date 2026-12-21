@@ -90,7 +90,7 @@ def layout_library(library):
                          placements=c.get("placements",[]),mos=mos)
         for d in c["devices"]:
             try:
-                include(d["kind"],dict(w=d["w"],l=d["l"],nf=d.get("nf",1)))
+                include(d["kind"],pcell.params(d))
             except ValueError:
                 # Older schematic-only cells can have dimensions off the layout grid.
                 continue
