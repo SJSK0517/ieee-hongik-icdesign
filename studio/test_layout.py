@@ -120,6 +120,13 @@ class Layout(unittest.TestCase):
                 self.assertTrue(r["lvs"]["match"],r["lvs"])
                 self.assert_metal1_export(work,cell)
                 self.assertTrue(r["sim"]["check"]["passed"])
+                self.assertTrue(r["post"]["check"]["passed"])
+                self.assertEqual([p["actual"] for p in r["post"]["check"]["samples"][::3]],[1,0,1,1,0])
+                if key=="hier_dff":
+                    self.assertGreater(r["post"]["parasitics"]["outputFf"],0)
+                    self.assertGreater(r["post"]["check"]["risePs"][0],r["sim"]["check"]["risePs"][0])
+                    self.assertIn("hc_hier_latch",(work/"extracted.spice").read_text())
+                    self.assertNotIn("hc_hier_latch",(work/"post.spice").read_text())
                 self.assertEqual([p["actual"] for p in r["sim"]["check"]["samples"][::3]],[1,0,1,1,0])
                 uses=gds_uses(work/"design.gds")
                 latch="hc_hier_latch" if key=="hier_dff" else "design"

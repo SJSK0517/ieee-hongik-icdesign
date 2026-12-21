@@ -27,6 +27,8 @@ class Flow(unittest.TestCase):
                 r=self.execute(name)
                 self.assertEqual(r["drc"]["count"],0)
                 self.assertTrue(r["lvs"]["match"])
+                self.assertGreater(r["post"]["parasitics"]["outputFf"],0)
+                self.assertAlmostEqual(r["post"]["tran"][-1][0],9,places=3)
                 s=r["sim"]
                 self.assertGreater(s["tphl"],0)
                 self.assertGreater(s["tplh"],0)
@@ -58,6 +60,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(r["drc"]["count"],0)
         self.assertTrue(r["lvs"]["match"],r["lvs"])
         self.assertEqual(r["sim"]["signals"],{"pulse":"A_1","probe":"Y_1"})
+        self.assertEqual(r["post"]["signals"],r["sim"]["signals"])
         self.assertGreater(r["sim"]["tphl"],0)
 
     def test_pin_validation(self):

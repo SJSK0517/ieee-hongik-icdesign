@@ -18,11 +18,15 @@ def run(name):
                 raise RuntimeError(f"{stage} failed: {report['error']}")
         if r["drc"]["count"] or not r["lvs"]["match"]:
             raise RuntimeError((r["drc"],r["lvs"]))
-        s=r["sim"]
+        s,post=r["sim"],r["post"]
+        assert post["parasitics"]["outputFf"]>0 and (work/"post.tran.raw").stat().st_size>0
+        print(name,"post-layout",post["parasitics"]["count"],"capacitors")
         if "check" in s:
             assert s["check"]["passed"],s["check"]
+            assert post["check"]["passed"],post["check"]
         else:
             assert s["dc"][0][2]>1.7 and s["dc"][-1][2]<.1
+            assert post["tphl"]>s["tphl"] and post["tplh"]>s["tplh"]
         print(name,"DRC 0 / LVS match / ngspice OK",s.get("tphl"),s.get("tplh"))
         proc=subprocess.run(["klayout","-b","-r",str(engine.BASE/"check_gds.py"),
                              "-rd","gds_path="+str(work/"design.gds")],

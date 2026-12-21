@@ -5,20 +5,21 @@ import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} fr
 import {LayerFilter,frameLayer,matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
 import {cellUsers,cellNameError,suggestCellName,cellDraft,instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
-import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge,focusLvs} from './canvas.js';
+import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge,focusLvs,focusDelay} from './canvas.js';
+import {traces,timingRows} from './wave.js';
 import {browserFor,markColors,toggleMarks} from './probe.js';
 import {lvsDebug} from './lvs.js';
 import {generateLayout} from './generate.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-const titles={sim:'시뮬레이션',drc:'DRC',lvs:'LVS'};
+const titles={sim:'시뮬레이션',drc:'DRC',lvs:'LVS',post:'Post-layout'};
 const benches={dc:'DC + 과도',tg:'TG',d_latch:'D 래치',dff:'DFF ↑'};
 const description={
  tg:'EN이 1이면 A가 Y로 전달됩니다. EN이 0이면 경로가 끊기고 부하 커패시터에 전하가 남습니다.',
  d_latch:'CLK가 1일 때 D를 따라가고, 0일 때 피드백으로 값을 유지합니다.',
  dff:'마스터는 CLK가 낮을 때 열리고 슬레이브는 높을 때 열립니다. 첫 상승 에지부터 Q를 확인하세요.'
 };
-const engines={sim:'ngspice',drc:'Magic',lvs:'Netgen'};
+const engines={sim:'ngspice',drc:'Magic',lvs:'Netgen',post:'기생 C · ngspice'};
 const hints={path:'클릭 후 PgUp/PgDn 층 전환 · 자동 Via · Space 꺾기 · Enter 완료 · Backspace 취소',
  mark:'넷 · 소자 클릭　Shift 추가/해제　Alt 겹침 전환　Esc 지우기　F 맞춤',
  via:'클릭으로 Via 연속 배치 · Alt 그리드만 사용 · Esc 종료',
@@ -29,7 +30,7 @@ const hints={path:'클릭 후 PgUp/PgDn 층 전환 · 자동 Via · Space 꺾기
  wire:'시작점과 끝점 클릭 · Space 꺾기 · Esc 종료',rect:'드래그로 사각형 그리기 · 0.01 µm 단위',pin:'원하는 위치를 클릭해 핀 추가',
  label:'선택한 레이어 위를 클릭해 포트 추가',wave:'휠 확대 · 클릭 기준선 고정 · 더블클릭 초기화'};
 const s={filters:new LayerFilter(Object.keys(colors)),route:new PathDraft(),via:{type:'via1',rows:1,cols:1},
- probing:false,marks:[],tab:'nets',
+ probing:false,marks:[],tab:'nets',waveSource:'both',
  widths:{...defaultWidths},levels:16,orient:'R0',source:'',stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
  set sel(value){
   const list=Array.isArray(value)?value:value?[value]:[];
@@ -65,6 +66,8 @@ function apply(data,changed=false){
  for(const [k,v] of Object.entries(s.layouts||{}))if(k.startsWith('_'))data.layouts[k]??=v;
  Object.assign(s,data);s.previewSymbol=null;s.symbolKey=null;s.saved=JSON.stringify(s.cell);
  if(changed){
+  clearTimeout(notice);$('toast').hidden=true;
+  s.waveSource='both';
   s.generation=null;
   s.probing=false;s.browser=null;s.marks=[];s.tab='nets';$('findConnection').value='';
   if(!measurements.has(s.name))measurements.set(s.name,[]);
@@ -552,17 +555,22 @@ function childrenPanel(){
   note('더블클릭으로 MOS 속성을 편집하거나 하위 회로를 엽니다.'))
 }
 function run(mode){
+ const paired=mode==='post'||mode==='all';
  wait(async()=>{
   await save();
   const data=await api('run',{name:s.name,revision:s.revision,mode});
   apply(data);waveReset();
   const r=s.results;
+  if(paired||mode==='sim'){
+   s.waveSource=paired&&r.post?.tran?'both':'pre';
+   s.mode='tran'
+  }
   if(r.net?.error){showReport('xschem.log');toast(r.net.error)}
-  else if(mode==='lvs'||(mode==='all'&&!r.lvs?.match))openLvs();
+  else if(mode==='lvs'||(paired&&!r.lvs?.match))openLvs();
   else if(mode==='drc'||(mode==='all'&&r.drc?.count)){view('layout');$('inspector').scrollTop=0}
   else view('wave');
   const err=Object.values(r).find(v=>v.error);if(err)toast(err.error);
- },mode==='all'?'Xschem · Magic · Netgen · ngspice 실행 중':titles[mode]+' 실행 중')
+ },paired?'DRC · LVS · 회로도와 레이아웃 시뮬레이션 중':titles[mode]+' 실행 중')
 }
 function change(mutator,sel=s.selection,input=null){
  if(s.busy)return;
@@ -694,8 +702,8 @@ function badge(k){
  const r=results()[k];
  if(!r)return ['—',''];
  if(r.error)return ['ERROR','bad'];
- if(k==='sim'&&r.check)return r.check.passed?['PASS','good']:['FAIL','bad'];
- if(k==='sim')return ['DONE','good'];
+ if(r.skipped)return ['보류',''];
+ if(k==='sim'||k==='post')return r.check?(r.check.passed?['PASS','good']:['FAIL','bad']):['DONE','good'];
  if(k==='drc')return r.count?[r.count+' ERR','bad']:['PASS','good'];
  return r.match?['PASS','good']:['FAIL','bad']
 }
@@ -805,10 +813,22 @@ function toolbar(){
    '<button data-view="sch">회로도 ↗</button>';
   $('hint').textContent='오른쪽에서 모양과 핀 위치 편집 · 위쪽 저장 버튼으로 적용'
  }else if(wave){
+  const {post}=results();
   if(s.cell.test.bench && s.cell.test.bench!=='dc'){
    s.mode='tran';
-   t=btn('tran','과도 해석',true)+'<b>'+benches[s.cell.test.bench]+' · 21.5 ns</b><div class="space"></div><button data-zoom="fit">전체 구간</button>'
-  }else t=btn('tran','과도 해석',s.mode==='tran')+btn('dc','DC 스윕',s.mode==='dc')+'<div class="space"></div><b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>　<b style="color:#ffbd68">━ '+esc(signalName('probe'))+'</b>'
+   t=btn('tran','과도 해석',true)+'<b>'+benches[s.cell.test.bench]+' · 21.5 ns</b>'
+  }else t=btn('tran','과도 해석',s.mode==='tran')+btn('dc','DC 스윕',s.mode==='dc');
+  if(post?.tran){
+   t+='<span class="separator"></span><div id="waveSource" role="group" aria-label="파형 비교">'+
+    [['pre','회로도'],['both','겹쳐 보기'],['post','레이아웃']].map(([key,name])=>
+     '<button data-source-view="'+key+'" aria-pressed="'+(s.waveSource===key)+'">'+name+'</button>').join('')+'</div>'
+  }
+  t+='<div class="space"></div>';
+  if(!s.cell.test.bench||s.cell.test.bench==='dc')t+='<b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>';
+  const name=esc(signalName('probe'));
+  if(!post?.tran||s.waveSource!=='post')t+='<b style="color:#ffbd68">━ '+name+(post?.tran?' · 회로도':'')+'</b>';
+  if(post?.tran&&s.waveSource!=='pre')t+='<b style="color:#ff8fcb">┅ '+name+' · 레이아웃</b>';
+  t+='<button data-zoom="fit">전체 구간</button>'
  }else{
   const list=layout?{select:'선택',pan:'이동',ruler:'Ruler K',path:'Path P',via:'Via O',instance:'인스턴스 I',rect:'사각형',label:'포트'}:{select:'선택',pan:'이동',instance:'인스턴스 I',wire:'배선 W',pmos:'PMOS',nmos:'NMOS',pin:'핀'};
   for(const [k,v] of Object.entries(list)){
@@ -1003,19 +1023,38 @@ function properties(){
  }
  return html+actions
 }
-function checkedWave(check){
+function comparisonPanel(r){
+ const p=r.post.parasitics,signal=esc(r.post.signals.probe);
+ const rows=timingRows(r.sim,r.post,s.cell.test.vdd);
+ const ps=n=>Number.isFinite(n)?n.toFixed(2):'—';
+ const delta=n=>n==null?'—':(n>0?'+':'')+ps(n);
+ const timing=rows.length?'<div class="delay-head"><span>ps</span><span>회로도</span><span>레이아웃</span><span>Δ</span></div>'+
+  rows.map(({name,time,pre,post,delta:d},i)=>
+   '<button class="delay-row" data-delay="'+i+'" title="두 출력의 50% VDD 교차점 확대" '+(d==null||time==null?'disabled':'')+'>'+
+   '<span>'+name+'</span><span>'+ps(pre)+'</span><span>'+ps(post)+'</span><b>'+delta(d)+'</b></button>').join('')+
+  note((r.sim.check?'CLK → Q · 첫 클록 제외':'입력 → 출력')+' · 50% VDD 기준 · 행 클릭으로 확대'):'';
+ const caps='<details class="cap-summary"><summary>'+signal+' 기생 C <b>'+p.outputFf.toFixed(3)+' fF</b></summary>'+
+  note('출력에 연결된 추출 커패시터의 합입니다. 외부 부하와 MOS 내부 모델 성분은 제외합니다.')+
+  p.terms.map(([n,v])=>'<div><span>'+esc(n)+'</span><b>'+v.toFixed(4)+' fF</b></div>').join('')+'</details>';
+ return block('Post-layout <small>기생 C</small>',timing+caps+
+  '<div class="pex-links"><button data-log="post.spice">post.spice ↗</button><a href="/download/'+s.name+'/post.tran.raw">파형 RAW ↓</a></div>'+
+  note('커패시터 '+p.count+'개 · 배선 저항 제외')+(r.drc?.count?note('DRC 오류 '+r.drc.count+'건을 확인하세요.'):''))
+}
+function checkedWave(check,other,postOnly){
  const isFF=check.bench==='dff';
- const badge='<b class="badge '+(check.passed?'good':'bad')+'">'+(check.passed?'PASS':'FAIL')+'</b>';
+ const passed=check.passed&&(!other||other.passed);
+ const badge='<b class="badge '+(passed?'good':'bad')+'">'+(passed?'PASS':'FAIL')+'</b>';
  const values=check.edges.map((t,i)=>{
   const [a,b,c]=check.samples.slice(i*3,i*3+3);
-  const good=[a,b,c].every(x=>x.actual!=null&&x.actual===x.expected)&&check.stable[i]&&!check.unexpected.includes(i+1);
+  const good=[check,other].filter(Boolean).every(x=>x.stable[i]&&!x.unexpected.includes(i+1)&&
+   x.samples.slice(i*3,i*3+3).every(p=>p.actual!=null&&p.actual===p.expected));
   const value=x=>x==null?'?':x;
-  return '<button data-edge="'+t+'" class="edge-row '+(good?'':'miss')+'" title="이 구간 확대"><span>'+t.toFixed(3)+'</span><b>'+value(a.expected)+'</b><b>'+value(a.actual)+'</b><b>'+value(c.actual)+'</b></button>'
+  return '<button data-edge="'+t+'" class="edge-row '+(good?'':'miss')+'" title="이 구간 확대"><span>'+t.toFixed(3)+'</span><b>'+value(a.expected)+'</b><b>'+value(a.actual)+'</b><b>'+value(other?other.samples[i*3].actual:c.actual)+'</b></button>'
  }).join('');
- const timing=isFF?info('CLK → Q ↑',delay(check.risePs[0]))+info('CLK → Q ↓',delay(check.fallPs[0]))+note('첫 상승 에지는 제외 · 50% VDD 기준'):'';
- return block('동작 검증 '+badge,
-  '<div class="edge-row titles"><span>↑ ns</span><span>입력</span><span>출력</span><span>유지</span></div>'+values+
-  note('행 클릭으로 확대 · 출력은 ↑ 후 0.9 ns 부근, 유지는 3 ns 후의 값입니다.')+timing+'<div id="sample"></div>')
+ const timing=isFF&&!results().post?.tran?info('CLK → Q ↑',delay(check.risePs[0]))+info('CLK → Q ↓',delay(check.fallPs[0]))+note('첫 상승 에지는 제외 · 50% VDD 기준'):'';
+ return block((other?'출력 비교':(postOnly?'레이아웃':'회로도')+' 동작 검증')+' '+badge,
+  '<div class="edge-row titles"><span>↑ ns</span><span>입력</span>'+(other?'<span>회로도</span><span>레이아웃</span>':'<span>출력</span><span>유지</span>')+'</div>'+values+
+  note(other?'행 클릭으로 확대 · 각 파형을 따로 선택하면 유지 값도 확인할 수 있습니다.':'행 클릭으로 확대 · 출력은 ↑ 후 0.9 ns 부근, 유지는 3 ns 후의 값입니다.')+timing)
 }
 const categories={nets:'넷',parts:'소자',opens:'미배선',missing:'미배치',shorts:'Short'};
 let connectionChoices=[];
@@ -1198,8 +1237,14 @@ function inspector(){
  if(s.view==='sch')h+=s.tool==='instance'?instancePanel():block('회로 속성',properties())+(!s.selection.length?childrenPanel():'');
  if(['sch','wave'].includes(s.view)&&s.tool!=='instance'){
   if(t.bench&&t.bench!=='dc'&&!s.selection.length)h+=block(benches[t.bench]+' · '+mosCount(c,s.symbols)+' MOS',note(description[t.bench]));
-  if(s.view==='wave'&&r.sim?.check)h+=checkedWave(r.sim.check);
-  else if(s.view==='wave'&&(!t.bench||t.bench==='dc'))h+=block('지연 측정',info('tPHL',delay(r.sim?.tphl))+info('tPLH',delay(r.sim?.tplh))+note('입력과 출력의 50% VDD 교차 기준')+'<div id="sample"></div>');
+  if(s.view==='wave'){
+   const {main,other,postOnly}=traces(r,s.waveSource);
+   if(r.post?.tran)h+=comparisonPanel(r);
+   else if(r.post?.error||r.post?.skipped)h+=block('Post-layout',note(r.post.error||r.post.skipped));
+   h+='<div id="sample" class="wave-sample"></div>';
+   if(main?.check)h+=checkedWave(main.check,other?.check,postOnly);
+   else if(!r.post?.tran&&(!t.bench||t.bench==='dc'))h+=block('지연 측정',info('tPHL',delay(main?.tphl))+info('tPLH',delay(main?.tplh))+note('입력과 출력의 50% VDD 교차 기준'));
+  }
   const pinConfig=c.pins.map((p,i)=>'<label class="field">'+esc(p[0])+pinRoleSelect('data-role="'+i+'"',roleOf(p,c))+'</label>').join('');
   const benchSelect='<label class="field">해석<select id="bench">'+Object.entries(benches).map(([key,name])=>'<option value="'+key+'" '+((t.bench||'dc')===key?'selected':'')+'>'+name+'</option>').join('')+'</select></label>';
   h+=block('테스트벤치',benchSelect+'<label class="field">공정 코너<select id="corner">'+options(['tt','ss','ff','sf','fs'],t.corner)+'</select></label>'+
@@ -1216,7 +1261,8 @@ function inspector(){
   if(r.drc?.count&&s.tool!=='instance')h+=block('DRC · '+r.drc.count+'건',r.drc.issues.map((i,j)=>'<button class="issue" data-issue="'+j+'">'+esc(i.reason)+'</button>').join('')||note('magic.log 확인'));
  }
  if(s.view==='report'){
-  h+=block('검증 결과',Object.keys(titles).map(k=>info(titles[k],badge(k)[0])+note(r[k]?.error||r[k]?.detail||'')).join(''));
+  h+=block('검증 결과',Object.keys(titles).map(k=>info(titles[k],badge(k)[0])+note(r[k]?.error||r[k]?.skipped||r[k]?.detail||'')).join(''));
+  if(r.post?.tran)h+=comparisonPanel(r);
   if(r.net?.error)h+=block('Xschem',note(r.net.error));
   h+=block('내보내기',s.files.filter(f=>!dirty()&&/\.(sch|mag|gds|raw|spice|sym|zip)$/.test(f)).map(f=>'<p><a href="/download/'+s.name+'/'+f+'">'+f+' ↓</a></p>').join('')||note('먼저 설계를 실행하세요.'))
  }
@@ -1230,9 +1276,11 @@ function summary(){
  const r=results();
  $('summary').innerHTML=Object.keys(titles).map(k=>{
   const [v,cls]=badge(k);
-  const seq=k==='sim'&&r.sim?.check;
-  const text=seq?(seq.passed?'PASS · 5주기':'FAIL'):k==='sim'&&r.sim?.tran?delay(r.sim.tphl)+' / '+delay(r.sim.tplh):k==='drc'&&r.drc?.count===0?'0 errors':k==='lvs'&&r.lvs?.match?'Match':v;
-  return '<button data-result="'+k+'"><span>'+({sim:s.cell.test.bench&&s.cell.test.bench!=='dc'?'동작 검증':'tPHL / tPLH',drc:'DRC · Magic',lvs:'LVS · Netgen'}[k])+' ↗</span><b class="'+(cls==='bad'?'fail':(seq||k!=='sim')&&cls?'pass':'')+'">'+text+'</b></button>'
+  const seq=r[k]?.check;
+  const text=seq?(seq.passed?'PASS · 5주기':'FAIL'):r[k]?.tran?delay(r[k].tphl)+' / '+delay(r[k].tplh):k==='drc'&&r.drc?.count===0?'0 errors':k==='lvs'&&r.lvs?.match?'Match':v;
+  const timed=s.cell.test.bench&&s.cell.test.bench!=='dc';
+  const title={sim:timed?'회로도 · 동작 검증':'회로도 · tPHL / tPLH',drc:'DRC · Magic',lvs:'LVS · Netgen',post:timed?'Post-layout':'Post · tPHL / tPLH'}[k];
+  return '<button data-result="'+k+'"><span>'+title+' ↗</span><b class="'+(cls==='bad'?'fail':(seq||!r[k]?.tran)&&cls?'pass':'')+'">'+text+'</b></button>'
  }).join('')
 }
 function render(){
@@ -1299,9 +1347,23 @@ document.addEventListener('click',async e=>{
  }
  if(d.suggest){s.port=d.suggest;s.pinRole=defaultRole(s.cell,s.port);render()}
  if(d.edge)focusEdge(Number(d.edge));
+ if(d.sourceView){s.waveSource=d.sourceView;render()}
+ if(d.delay!==undefined){
+  const r=results(),row=timingRows(r.sim,r.post,s.cell.test.vdd)[Number(d.delay)];
+  s.mode='tran';s.waveSource='both';waveReset();
+  if(s.view!=='wave')view('wave');else render();
+  focusDelay(row)
+ }
  if(d.issue)focusBox(results().drc.issues[d.issue].box);
  if(d.log)showReport(d.log);
- if(d.result==='sim')view('wave');if(d.result==='drc')view('layout');if(d.result==='lvs')openLvs();
+ if(d.result==='sim'||d.result==='post'){
+  if(d.result==='post'&&results().post?.skipped&&!results().lvs?.match)openLvs();
+  else{
+   s.waveSource=d.result==='post'?'both':'pre';view('wave');
+   if(d.result==='post'&&!results().post)toast('실행 및 검증에서 Post-layout을 누르세요.')
+  }
+ }
+ if(d.result==='drc')view('layout');if(d.result==='lvs')openLvs();
  if(d.zoom)d.zoom==='fit'?fit():zoom(d.zoom==='in'?1.3:1/1.3);
  const fn={shrink:()=>grow(-1),grow:()=>grow(1),help:()=>$('modal').showModal(),new:()=>startCell('new'),clone:()=>startCell('clone'),
   renameCell:()=>startCell('rename'),deleteCell:()=>startCell('delete'),trashCell:()=>startCell('restore'),run:()=>run('all'),save:()=>wait(save),undo:()=>undo(),redo:()=>undo(true),remove};

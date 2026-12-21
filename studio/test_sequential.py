@@ -23,6 +23,8 @@ class Sequential(unittest.TestCase):
                 self.assertGreater((work/"design.gds").stat().st_size,0)
                 self.assertNotIn("error",r["sim"])
                 check=r["sim"]["check"]
+                self.assertTrue(r["post"]["check"]["passed"])
+                self.assertEqual(r["post"]["signals"],r["sim"]["signals"])
                 self.assertTrue(check["passed"],check)
                 self.assertEqual(check["stable"],[True]*5)
                 self.assertEqual([x["actual"] for x in check["samples"][::3]], [1,0,1,1,0])

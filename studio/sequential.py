@@ -9,7 +9,7 @@ MODES = {"tg", "d_latch", "dff"}
 DATA_EDGES = (0.8, 3.3, 7.3, 11.3, 12.7, 15.3, 19.3)
 STOP = 21.5
 
-def stimulus(t,complement=False):
+def stimulus(t,complement=False,prefix=""):
     v=t["vdd"]
     rise=t["rise"]/1000
     points=["0 0"]
@@ -31,8 +31,8 @@ CL out 0 {t['load']}f
 set numdgt=10
 set wr_singlescale
 tran 2p {STOP}n
-write tran.raw {probes}
-wrdata tran.dat {probes}
+write {prefix}tran.raw {probes}
+wrdata {prefix}tran.dat {probes}
 quit
 .endc
 .end

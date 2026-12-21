@@ -8,6 +8,7 @@
 | DC 스윕과 과도 해석 | ngspice | 입출력·클록 파형, 전파 지연, DFF 동작 검증 |
 | 계층 레이아웃 편집과 DRC | 웹 편집기, Magic | 오류 위치, 계층 MAG, GDSII |
 | 회로도와 레이아웃 비교 | Netgen LVS | 핀, 연결, 소자 속성 비교 및 오류 위치 추적 |
+| Post-layout | Magic, ngspice | 기생 커패시턴스를 포함한 파형 및 지연 비교 |
 
 ## 학생용 Docker 시험판
 
@@ -20,7 +21,9 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 
 학생 PC에 별도 Ubuntu 배포판을 설치할 필요가 없습니다. 기본 WSL 2 방식에는 [Windows의 WSL 2와 하드웨어 가상화](https://docs.docker.com/desktop/setup/install/windows-install/)가 필요합니다. [Docker의 WSL 안내](https://docs.docker.com/desktop/features/wsl/)를 참고하세요.
 
-0.11.0의 **[LVS Debug](studio/README.md#lvs-debug)** 에서는 Netgen 비교 후 오류 항목을 누르면 회로도와 레이아웃의 대응 위치를 확대합니다. [배선 실습용 인버터](http://127.0.0.1:3000/#path_inv/layout)를 복제해 드레인 사이의 세로 배선을 지우고 **LVS**를 눌러 보세요. 하위 셀의 핀이 일치해도 상위 포트가 끊긴 경우를 검출하도록 판정을 수정했습니다. 구버전에서 검증한 셀은 LVS를 다시 실행하세요.
+0.12.0에서는 [계층형 DFF](http://127.0.0.1:3000/#hier_dff/layout)에서 **Post-layout**을 누르면 회로도와 레이아웃의 출력 파형을 겹쳐 봅니다. 지연 표의 **Q ↑**를 눌러 50% VDD 교차점의 시간 차이를 확인하세요. [실습 안내](studio/README.md#post-layout)에서 추출 조건과 결과 파일을 확인할 수 있습니다.
+
+**[LVS Debug](studio/README.md#lvs-debug)** 에서는 Netgen 비교 후 오류 항목을 누르면 회로도와 레이아웃의 대응 위치를 확대합니다. [배선 실습용 인버터](http://127.0.0.1:3000/#path_inv/layout)를 복제해 드레인 사이의 세로 배선을 지우고 **LVS**를 눌러 보세요. 0.11.0부터 하위 셀의 핀이 일치해도 상위 포트가 끊긴 경우를 검출합니다.
 
 0.10.0에서는 MOS마다 **바디 컨택**과 **게이트 컨택**을 따로 켜거나 끕니다. [멀티핑거 인버터](http://127.0.0.1:3000/#finger_inv/layout)를 복제하고 XN 또는 XP를 더블클릭하세요. 둘 다 끄면 각 핑거의 폴리와 소스·드레인 Metal1 접속이 남습니다. **O**로 게이트 컨택이나 바디 탭을 놓고 **P**로 연결하세요. [직접 컨택을 놓는 실습](studio/README.md#바디와-게이트-컨택-직접-놓기)에서 배선 후 DRC와 LVS를 확인합니다. 새 컨택 옵션과 탭을 저장한 셀은 0.10.0 이상에서 여세요.
 
@@ -41,7 +44,7 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
 
 ```sh
-python3 docker/package.py ../Hongik-IC-Lab-0.11.0-windows-amd64.zip
+python3 docker/package.py ../Hongik-IC-Lab-0.12.0-windows-amd64.zip
 ```
 
 - 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.
@@ -97,4 +100,4 @@ python3 -B studio/server.py
 - [studio/cells](studio/cells)의 JSON 파일이 편집 원본입니다. `studio/results/`는 실행 시 만들어지며 Git에서 제외됩니다.
 - 저장소 루트에서 `python3 -B -m unittest discover -s studio -v`를 실행하면 실제 설계 도구로 열두 예제와 오류 검출을 테스트합니다.
 
-1.8 V CMOS 계층 회로도와 계층 레이아웃을 지원합니다. 웹 화면의 시뮬레이션은 회로도 기준입니다. 클록을 쓰는 일곱 예제의 회귀 테스트는 Magic의 LVS용 추출 넷리스트로도 동작을 검사합니다.
+1.8 V CMOS 계층 회로도와 계층 레이아웃을 지원합니다. **시뮬레이션**은 회로도만 해석합니다. **Post-layout**과 **전체 실행**은 LVS가 일치하면 레이아웃도 같은 조건으로 해석합니다. 레이아웃의 확산 면적, 둘레와 기생 커패시턴스를 반영하며 배선 저항은 제외합니다.

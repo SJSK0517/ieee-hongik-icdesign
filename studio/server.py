@@ -28,9 +28,10 @@ PORT=int(os.environ.get("LAB_PORT","8766"))
 HOST=f"127.0.0.1:{PORT}"
 URL=f"http://{HOST}"
 LOCK=threading.Lock()
+POST_FILES={"post.spice","post.test.cir","post.tran.raw","post.dc.dat","post.tran.dat","post.ngspice.log"}
 EXPORTS={"magic.zip","design.sym","xschem.zip","design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
          "test.cir","tran.raw","dc.dat","tran.dat","xschem.log","ngspice.log",
-         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}
+         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}|POST_FILES
 NAME=hierarchy.CELL_NAME
 
 def initialize():
@@ -291,6 +292,11 @@ def process(action,body):
             elif "lvs" in current:
                 for file in ("compare.out","compare.json","netgen.log"):
                     (folder/file).unlink(missing_ok=True)
+            if ("post" in current or "error" in current.get("sim",{}) or
+                    ("lvs" in current and not current["lvs"].get("match"))):
+                result.pop("post",None)
+                for file in POST_FILES:
+                    (folder/file).unlink(missing_ok=True)
             if "net" not in current and body["mode"]!="drc":
                 result.pop("net",None)
             result.update(current)
@@ -328,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/generate.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/generate.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:

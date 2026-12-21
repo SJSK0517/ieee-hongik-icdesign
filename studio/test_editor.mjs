@@ -13,6 +13,7 @@ import {spacingGap,spacingChecker} from './ui/spacing.js';
 import {layoutNets} from './ui/connectivity.js';
 import {connections,browserFor,probeAt,toggleMarks} from './ui/probe.js';
 import {lvsDebug} from './ui/lvs.js';
+import {points,sampleAt,timingRows,timingWindow,traces} from './ui/wave.js';
 import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -22,6 +23,44 @@ import {
 const cell = () => JSON.parse(readFileSync(new URL('./cells/inv.json',import.meta.url)));
 const ref = (key,i) => ({key,i});
 
+test('waveform comparison aligns independent time grids and preserves narrow glitches',()=>{
+  const a=[[0,1,0],[1,2,1]],b=[[0,1,0],[.25,1.25,1],[.5,1.5,2],[1,2,1]];
+  assert.deepEqual(sampleAt(a,.25),[.25,1.25,.25]);
+  assert.deepEqual(sampleAt(b,.25),[.25,1.25,1]);
+  assert.deepEqual(sampleAt(b,.75),[.75,1.75,1.5]);
+  assert.deepEqual(sampleAt(b,1.01),[1,2,1]);
+  const line=points(b,2,0,1,x=>x/10,y=>y);
+  assert.match(line,/0.00,0.00 0.05,2.00/);
+  const r={sim:{tran:a},post:{tran:b}};
+  assert.equal(traces(r,'pre').main,r.sim);
+  assert.equal(traces(r,'post').main,r.post);
+  assert.equal(traces(r,'both').other,r.post);
+  assert.equal(traces({sim:r.sim,post:{skipped:'LVS'}},'post').main,r.sim)
+});
+
+test('inverter delay compares the correct input edge and skips missing output transitions',()=>{
+  const tran=[[0,0,1],[.5,1,0],[1,0,1]];
+  const a={tran,tphl:59,tplh:52.87},b={tran,tphl:62.81,tplh:49.2};
+  const [fall,rise]=timingRows(a,b,1);
+  assert.deepEqual([fall.time,rise.time],[.25,.75]);
+  assert.deepEqual([fall.delta,rise.delta],[3.81,-3.67]);
+  const win=timingWindow(fall,1);
+  assert.ok(win.lo<fall.time&&win.lo+win.span>.313);
+  assert.ok(Math.abs(win.arrival[0]-.309)<1e-10&&Math.abs(win.arrival[1]-.31281)<1e-10);
+  const missing=timingRows(a,{tran,tphl:null,tplh:null},1);
+  assert.equal(timingWindow(missing[0],1),undefined);
+  assert.deepEqual(timingRows(a,{skipped:'LVS'},1),[])
+});
+
+test('DFF delay zoom follows the first valid change after initialization on each side',()=>{
+  const check={bench:'dff',edges:[2,6,10,14,18],passed:true,risePs:[150],fallPs:[125,125],
+    samples:[1,0,1,1,0].flatMap(expected=>Array(3).fill({expected}))};
+  const a={tran:[],check},b={tran:[],check:{...check,risePs:[259],fallPs:[181,181]}};
+  assert.deepEqual(timingRows(a,b,1.8).map(r=>[r.time,r.delta]),[[10,109],[6,56]]);
+  b.check.passed=false;
+  assert.ok(timingRows(a,b,1.8).every(r=>r.delta===null));
+  assert.deepEqual(timingRows({tran:[],check:{bench:'tg'}},b,1.8),[])
+});
 test('pin rename follows both views and preserves the legacy role',()=>{
   const c=cell();
   rename(c,'pins',0,'CLK_1');

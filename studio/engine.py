@@ -1,5 +1,6 @@
 """Generate tool inputs from a restricted cell document. Never run user scripts."""
 import json
+import math
 import zipfile
 import hierarchy
 from lvs_debug import read_debug
@@ -190,7 +191,7 @@ def paint_cell(c,base):
     return lines
 
 
-def layout(c,children=None):
+def layout(c,children=None,post=False):
     children=children or {}
     lines=["drc off"]
     done=set()
@@ -211,12 +212,20 @@ drc catchup
 drc count total
 foreach {reason boxes} [drc listall why] {
     foreach b $boxes {puts "VIOLATION|$b|$reason"}
-}
-extract all
+}""")
+    if post:
+        lines.extend(["extract do capacitance","extract do coupling"])
+    lines.append("""extract all
 ext2spice lvs
 ext2spice hierarchy on
 ext2spice -o extracted.spice
-gds write design.gds
+gds write design.gds""")
+    if post:
+        # Keep the hierarchical LVS deck intact. Flatten the simulation deck
+        # so coupling spans cell boundaries. -d distributes diffusion AD/AS.
+        lines.extend(["ext2spice hierarchy off","ext2spice subcircuit top on",
+                      "ext2spice cthresh 0","ext2spice -d -o post.spice"])
+    lines.append("""
 puts "LAYOUT_DONE"
 quit -noprompt""")
     return "\n".join(lines)+"\n"
@@ -259,10 +268,10 @@ def netlist(work,c,name="design",children=None):
     (work/"schematic.spice").write_text(top)
     return top
 
-def extract(work,c,children=None):
+def extract(work,c,children=None,post=False):
     require(hierarchy.has_layout(c),"레이아웃에 도형이 없습니다.")
     children=children or {}
-    script=layout(c,children)
+    script=layout(c,children,post)
     (work/"layout.tcl").write_text(script)
     out=invoke(work,[MAGIC,"-dnull","-noconsole","-rcfile",str(TECH/"magic/sky130A.magicrc")],
                "magic.log",script)
@@ -310,10 +319,33 @@ def compare(work):
     return {"match":passed,"debug":read_debug(attachment),
             "detail":detail or ("핀 · 연결 · 소자 속성 일치" if passed else "compare.out에서 소자와 핀을 확인하세요.")}
 
-def simulate(work,c,net):
+def capacitance(net,output):
+    """Sum explicit Magic capacitors touching one port, before adding the test load."""
+    scale={"a":.001,"f":1,"p":1e3,"n":1e6,"u":1e9,"m":1e12,"":1e15}
+    terms={}
+    count=0
+    for a,b,raw in re.findall(r"(?im)^C\d+\s+(\S+)\s+(\S+)\s+(\S+)",net):
+        unit=raw[-1].lower() if raw[-1].isalpha() else ""
+        require(unit in scale,"기생 커패시턴스 단위를 확인하세요.")
+        value=float(raw[:-1] if unit else raw)*scale[unit]
+        require(math.isfinite(value),"기생 커패시턴스 값을 확인하세요.")
+        if value==0 or a.upper()==b.upper():
+            continue
+        count+=1
+        if output.upper() in (a.upper(),b.upper()):
+            other=b if output.upper()==a.upper() else a
+            terms[other]=terms.get(other,0)+value
+    require(count,"기생 커패시턴스가 추출되지 않았습니다. magic.log를 확인하세요.")
+    return {"count":count,"outputFf":round(sum(terms.values()),6),
+            "terms":[[n,round(v,6)] for n,v in sorted(terms.items(),key=lambda pair:-pair[1])]}
+
+def simulate(work,c,net,post=False):
     t=c["test"]
     v=t["vdd"]
-    pins=re.search(r"^\.subckt design (.+)$",net,re.M)[1].split()
+    prefix="post." if post else ""
+    match=re.search(r"^\.subckt design[ \t]+(.+)$",re.sub(r"\n\+", " ",net),re.M|re.I)
+    require(match,"design 넷리스트의 포트를 확인하세요.")
+    pins=match[1].split()
     roles={p[0].upper():pin_role(p,t) for p in c["pins"]}
     require(len(pins)==len(roles) and {p.upper() for p in pins}==set(roles),
             "회로도와 넷리스트의 핀 목록이 다릅니다. 단락 또는 핀 연결을 확인하세요.")
@@ -326,7 +358,7 @@ def simulate(work,c,net):
     for role in ("pulse","probe"):
         require(list(roles.values()).count(role)==1,
                 "테스트벤치에서 펄스 입력과 측정 출력을 각각 하나씩 지정하세요.")
-    # Use local aliases outside the DUT. Cell port order comes from Xschem.
+    # Read each deck's own port order. Magic and Xschem can order pins differently.
     nodes, sources, signals = [], [], {}
     for i,pin in enumerate(pins):
         role=roles[pin.upper()]
@@ -349,7 +381,7 @@ XU {' '.join(nodes)} design
 {bias}
 """
     if timed:
-        bench+=sequential.stimulus(t,complement)
+        bench+=sequential.stimulus(t,complement,prefix)
     else:
         bench+=f"""VIN IN 0 {pulse}
 CL OUT 0 {t['load']}f
@@ -357,27 +389,30 @@ CL OUT 0 {t['load']}f
 set numdgt=10
 set wr_singlescale
 dc VIN 0 {v} {v/180:.12g}
-wrdata dc.dat v(in) v(out)
+wrdata {prefix}dc.dat v(in) v(out)
 tran 2p 9n
-write tran.raw v(in) v(out)
-wrdata tran.dat v(in) v(out)
+write {prefix}tran.raw v(in) v(out)
+wrdata {prefix}tran.dat v(in) v(out)
 meas tran tphl TRIG v(in) VAL={v/2} RISE=1 TARG v(out) VAL={v/2} FALL=1
 meas tran tplh TRIG v(in) VAL={v/2} FALL=1 TARG v(out) VAL={v/2} RISE=1
 quit
 .endc
 .end
 """
-    (work/"test.cir").write_text(bench)
-    out=invoke(work,["ngspice","-b","test.cir"],"ngspice.log")
+    deck,log=prefix+"test.cir",prefix+"ngspice.log"
+    (work/deck).write_text(bench)
+    out=invoke(work,["ngspice","-b",deck],log)
     def delay(k):
         m=re.search(r"^"+k+r"\s*=\s*([-+0-9.eE]+)",out,re.M)
         return round(float(m[1])*1e12,2) if m else None
     def series(k,factor):
-        data=work/(k+".dat")
-        require(data.exists(),f"ngspice {k} 해석 실패. ngspice.log를 확인하세요.")
+        data=work/(prefix+k+".dat")
+        require(data.exists(),f"ngspice {k} 해석 실패. {log}를 확인하세요.")
         points=[]
         for row in data.read_text().splitlines():
             x,*volts=map(float,row.split())
+            require(len(volts)==2+int(timed)+int(complement) and all(math.isfinite(v) for v in [x,*volts]),
+                    f"ngspice 출력 오류. {log}를 확인하세요.")
             points.append([round(x*factor,7),*(round(value,6) for value in volts)])
         stop=sequential.STOP if timed else 9
         require(len(points)>1 and (k!="tran" or points[-1][0]>=stop-.001), "해석이 중간에 멈췄습니다.")
@@ -386,6 +421,13 @@ quit
     if timed:
         return {"signals":signals, "tran":tran, "check":sequential.analyze(tran,t)}
     return {"signals":signals,"tran":tran,"dc":series("dc",1),"tphl":delay("tphl"),"tplh":delay("tplh")}
+
+def simulate_post(work,c,pre):
+    path=work/"post.spice"
+    require(path.is_file(),"레이아웃 추출 실패. magic.log를 확인하세요.")
+    net=path.read_text()
+    caps=capacitance(net,pre["signals"]["probe"])
+    return {**simulate(work,c,net,post=True),"parasitics":caps}
 
 def catalog(folder):
     cells={}
@@ -410,7 +452,8 @@ def run(work,c,mode,name="design",library=None):
         validate(child)
     sch,children=pcell.expand(c,children,False)
     mask,masks=pcell.expand(c,masks,True)
-    require(mode in ("sim","drc","lvs","all"),"실행 모드 오류")
+    require(mode in ("sim","drc","lvs","post","all"),"실행 모드 오류")
+    paired=mode in ("post","all")
     results={}
     def attempt(stage,fn):
         try:
@@ -419,11 +462,11 @@ def run(work,c,mode,name="design",library=None):
             results[stage]={"error":str(e)}
     if mode!="drc":
         net=attempt("net",lambda:netlist(work,sch,name,children))
-    if mode in ("drc","lvs","all"):
-        drc=attempt("drc",lambda:extract(work,mask,masks))
+    if mode!="sim":
+        drc=attempt("drc",lambda:extract(work,mask,masks,post=paired))
         if drc is not None:
             results["drc"]=drc
-    if mode in ("lvs","all"):
+    if mode=="lvs" or paired:
         def lvs():
             require(net and drc,"넷리스트 또는 레이아웃 추출 실패")
             require((work/"extracted.spice").exists(),"레이아웃에서 회로를 추출할 수 없습니다.")
@@ -437,11 +480,19 @@ def run(work,c,mode,name="design",library=None):
         value=attempt("lvs",lvs)
         if value:
             results["lvs"]=value
-    if mode in ("sim","all"):
+    if mode=="sim" or paired:
         if net:
             s=attempt("sim",lambda:simulate(work,c,net))
             if s:
                 results["sim"]=s
         else:
             results["sim"]=results["net"]
+    if paired:
+        if not results["lvs"].get("match") or "error" in results["sim"]:
+            (work/"post.spice").unlink(missing_ok=True)
+            results["post"]={"skipped":"LVS 일치와 회로도 시뮬레이션 완료 후 비교할 수 있습니다."}
+        else:
+            post=attempt("post",lambda:simulate_post(work,c,results["sim"]))
+            if post:
+                results["post"]=post
     return results

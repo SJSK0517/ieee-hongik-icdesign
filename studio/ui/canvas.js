@@ -1,4 +1,5 @@
 import {mosLabel} from './mos.js';
+import {points,sampleAt,timingWindow,traces} from './wave.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
 import {spacingChecker} from './spacing.js';
 import {layoutNets} from './connectivity.js';
@@ -754,22 +755,57 @@ function trackRuler(screen,e){
 }
 export function focusEdge(time){
  if(!plot)return;
+ wave.arrival=null;
  wave.lo=Math.max(0,time-.65);
  wave.span=Math.min(4.2,plot.max-wave.lo);
  wave.cursor=time;wave.mark=time;draw();
 }
-function lanes(sim){
+export function focusDelay(row){
+ if(!plot)return;
+ const win=timingWindow(row,plot.max);
+ if(win){wave=win;draw()}
+}
+const pink='#ff8fcb';
+function waveLine(data,col,tx,ty,color,source){
+ const coords=points(data,col,wave.lo,wave.lo+wave.span,tx,ty);
+ const dash=source==='post'&&s.waveSource==='both'?' stroke-dasharray="6 3"':'';
+ return '<polyline data-wave="'+source+'" points="'+coords+'" stroke="'+color+'" fill="none" stroke-linejoin="round" stroke-width="2.2"'+dash+'/>'
+}
+function arrivals(tx,ty){
+ if(!wave.arrival||s.waveSource!=='both')return '';
+ const [a,b]=wave.arrival.map(tx),y=ty(s.cell.test.vdd/2);
+ const delta=(wave.arrival[1]-wave.arrival[0])*1000;
+ const label='Δ '+(delta>0?'+':'')+delta.toFixed(2)+' ps';
+ const cx=plot.x+plot.w-60;
+ const tag=Math.min(a,b)>=plot.x&&Math.max(a,b)<=plot.x+plot.w?
+  rect(cx-58,5,116,23,'#15273d','#6b8199','rx="5"')+text(cx,21,label,white,12,'middle'):'';
+ if(!tag)return '';
+ return '<g data-arrivals="">'+line(a,y,b,y,white,1.5,'stroke-dasharray="3 3"')+
+  dot(a,y,5,'#0c1420')+dot(b,y,5,'#0c1420')+dot(a,y,3.6,amber)+dot(b,y,3.6,pink)+tag+'</g>'
+}
+function cursorValues(t,row,other,signals,postOnly){
+ const unit=s.mode==='dc'?' V':' ns',sample=$('sample');
+ const value=(name,v,cls='')=>'<div class="field '+cls+'">'+name+'<b>'+v.toFixed(4)+' V</b></div>';
+ $('pos').textContent=t.toFixed(4)+unit;
+ if(!sample)return;
+ let html='<b>'+t.toFixed(4)+unit+'</b>';
+ if(wave.mark!=null)html+='<span>Δ '+Math.abs(t-wave.mark).toFixed(4)+unit+'</span>';
+ if(signals.clock)html+=value(signals.clock,row[3]);
+ if(signals.clock_b)html+=value(signals.clock_b,row[4]);
+ html+=value(signals.pulse,row[1]);
+ html+=value(signals.probe+(postOnly?' · 레이아웃':' · 회로도'),row[2],postOnly?'post':'pre');
+ if(other)html+=value(signals.probe+' · 레이아웃',other[2],'post')+value('ΔV',other[2]-row[2]);
+ sample.innerHTML=html
+}
+function lanes(sim,other,postOnly){
  const data=sim.tran,check=sim.check,max=data.at(-1)[0],v=s.cell.test.vdd;
  const channels=[[3,'clock','#b9a3ff']];
  if(sim.signals.clock_b)channels.push([4,'clock_b','#72b6ff']);
- channels.push([1,'pulse',teal],[2,'probe',amber]);
+ channels.push([1,'pulse',teal],[2,'probe',postOnly?pink:amber]);
  wave.span??=max;wave.lo??=0;
  const left=W<600?48:72,w=W-left-19,top=42,h=(H-top-71)/channels.length;
  const hi=wave.lo+wave.span,tx=t=>left+w*(t-wave.lo)/wave.span;
  plot={x:left,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
- const start=Math.max(0,data.findIndex(d=>d[0]>=wave.lo)-1);
- const last=data.findIndex(d=>d[0]>hi);
- const visible=data.slice(start,last<0?undefined:last+1);
  const label=role=>sim.signals[role];
  const ty=(i,value)=>top+i*h+h*(.82-.64*value/v);
  const endY=top+h*channels.length;
@@ -793,7 +829,7 @@ function lanes(sim){
   const a=Math.max(wave.lo,edge),z=Math.min(hi,edge+2);
   if(z>a)b+=rect(tx(a),top,tx(z)-tx(a),endY-top,'#9483fa','none','fill-opacity=".07"');
   if(edge<wave.lo||edge>hi)return;
-  const good=check.stable[i]&&!check.unexpected.includes(i+1)&&check.samples.slice(3*i,3*i+3).every(p=>p.actual!==null&&p.actual===p.expected);
+  const good=[check,other?.check].filter(Boolean).every(c=>c.stable[i]&&!c.unexpected.includes(i+1)&&c.samples.slice(3*i,3*i+3).every(p=>p.actual!==null&&p.actual===p.expected));
   const color=good?'#bcadff':red;
   b+=line(tx(edge),top-9,tx(edge),endY,color,1.2,'stroke-dasharray="4 5"');
   const a0=check.samples[3*i];
@@ -801,44 +837,28 @@ function lanes(sim){
   b+=text(tx(edge),top-17,tag,color,13,'middle')
  });
  b+='<g clip-path="url(#lanes)">';
- channels.forEach(([col,role,color],i)=>{
-  // Keep both extrema per pixel so narrow glitches survive zooming out.
-  const points=[];
-  for(let j=0;j<visible.length;){
-   const bucket=Math.floor(tx(visible[j][0])*2);
-   let lo=j,high=j;
-   do{
-    if(visible[j][col]<visible[lo][col])lo=j;
-    if(visible[j][col]>visible[high][col])high=j;
-    j++
-   }while(j<visible.length&&Math.floor(tx(visible[j][0])*2)===bucket);
-   for(const k of lo===high?[lo]:[Math.min(lo,high),Math.max(lo,high)]){
-    points.push(tx(visible[k][0]).toFixed(2)+','+ty(i,visible[k][col]).toFixed(2))
-   }
-  }
-  b+='<polyline points="'+points.join(' ')+'" stroke="'+color+'" fill="none" stroke-linejoin="round" stroke-width="2"/>'
+channels.forEach(([col,role,color],i)=>{
+  const project=value=>ty(i,value);
+  b+=waveLine(data,col,tx,project,color,col===2?(postOnly?'post':'pre'):role);
+  if(col===2&&other)b+=waveLine(other.tran,2,tx,project,pink,'post')
  });
  b+='</g>';
- for(const t of [wave.mark,wave.cursor]){
+ if(other)b+=arrivals(tx,value=>ty(channels.length-1,value));
+ for(const t of new Set([wave.mark,wave.cursor])){
   if(t==null||t<wave.lo||t>hi)continue;
-  const row=visible.reduce((p,d)=>Math.abs(d[0]-t)<Math.abs(p[0]-t)?d:p);
-  const px=tx(row[0]);
+  const row=sampleAt(data,t),post=other&&sampleAt(other.tran,t),px=tx(t);
   b+=line(px,top,px,endY,white,1,'stroke-dasharray="3 3"');
-  let html='<b>'+row[0].toFixed(4)+' ns</b>';
-  channels.forEach(([col,role,color],i)=>{
-   b+=dot(px,ty(i,row[col]),3.6,color);
-   html+='<div class="field">'+label(role)+'<b>'+row[col].toFixed(4)+' V</b></div>'
-  });
-  if(wave.mark!=null)html+='Δ '+Math.abs(t-wave.mark).toFixed(4)+' ns';
-  if($('sample'))$('sample').innerHTML=html;
-  $('pos').textContent=row[0].toFixed(4)+' ns'
+  channels.forEach(([col,role,color],i)=>{b+=dot(px,ty(i,row[col]),3.6,color)});
+  if(post)b+=dot(px,ty(channels.length-1,post[2]),3.6,pink);
+  cursorValues(t,row,post,sim.signals,postOnly)
  }
  return b
 }
 function wavePlot(){
- const sim=ui.results().sim;
- if(sim?.check)return lanes(sim);
- const data=ui.results().sim?.[s.mode];
+ const {main:sim,other,postOnly}=traces(ui.results(),s.waveSource);
+ if($('sample'))$('sample').replaceChildren();
+ if(sim?.check)return lanes(sim,other,postOnly);
+ const data=sim?.[s.mode],overlay=other?.[s.mode];
  if(!data){
   plot=null;$('scale').textContent='—';
   return text(W/2,H/2,'시뮬레이션을 실행하면 파형이 표시됩니다.','#b0c5dc',14,'middle')
@@ -846,8 +866,9 @@ function wavePlot(){
  const max=data.at(-1)[0],v=s.cell.test.vdd;
  wave.span??=max;wave.lo??=0;
  const x=60,y=32,w=W-92,h=H-105,hi=wave.lo+wave.span;
- const low=Math.min(-.08,...data.map(d=>d[2])),high=Math.max(v+.08,...data.map(d=>d[2]));
- const tx=t=>x+w*(t-wave.lo)/wave.span,ty=a=>y+h*(high-a)/(high-low),label=s.mode==='dc'?ui.signalName('pulse')+' (V)':'Time (ns)';
+ let low=-.08,high=v+.08;
+ for(const rows of [data,overlay])if(rows)for(const row of rows){low=Math.min(low,row[2]);high=Math.max(high,row[2])}
+ const tx=t=>x+w*(t-wave.lo)/wave.span,ty=a=>y+h*(high-a)/(high-low),label=s.mode==='dc'?sim.signals.pulse+' (V)':'Time (ns)';
  plot={x,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
  let b='<defs><clipPath id="frame">'+rect(x,y,w,h,'white')+'</clipPath></defs>'+text(16,20,'V','#acc4df')+text(x+w/2,H-21,label,'#acc4df',13,'middle');
  for(let i=0;i<=6;i++){
@@ -858,20 +879,16 @@ function wavePlot(){
   const t=wave.lo+wave.span*i/n;b+=line(tx(t),y,tx(t),y+h,'#314051',1)+text(tx(t),y+h+21,t.toFixed(wave.span<.3?3:2),'#acc4df',12,'middle')
  }
  b+='<g clip-path="url(#frame)">';
- const a=Math.max(0,data.findIndex(d=>d[0]>=wave.lo)-1),u=data.findIndex(d=>d[0]>hi);
- const visible=data.slice(a,u<0?undefined:u+1);
- for(const k of [1,2]){
-  const points=visible.map(d=>tx(d[0]).toFixed(2)+','+ty(d[k]).toFixed(2)).join(' ');
-  b+='<polyline points="'+points+'" fill="none" stroke="'+(k===1?teal:amber)+'" stroke-width="2.2"/>'
- }
+ b+=waveLine(data,1,tx,ty,teal,'pulse')+waveLine(data,2,tx,ty,postOnly?pink:amber,postOnly?'post':'pre');
+ if(overlay)b+=waveLine(overlay,2,tx,ty,pink,'post');
  b+='</g>';
- for(const t of [wave.mark,wave.cursor]){
+ if(overlay)b+=arrivals(tx,ty);
+ for(const t of new Set([wave.mark,wave.cursor])){
   if(t==null||t<wave.lo||t>hi)continue;
-  const row=visible.reduce((p,d)=>Math.abs(d[0]-t)<Math.abs(p[0]-t)?d:p);
-  b+=line(tx(row[0]),y,tx(row[0]),y+h,white,1,'stroke-dasharray="4 4"')+dot(tx(row[0]),ty(row[1]),4,teal)+dot(tx(row[0]),ty(row[2]),4,amber);
-  const txt=row[0].toFixed(4)+(s.mode==='dc'?' V':' ns');
-  $('pos').textContent=txt;
-  if($('sample'))$('sample').innerHTML='<hr><b>'+txt+'</b><p>'+ui.signalName('pulse')+'　'+row[1].toFixed(4)+' V<br>'+ui.signalName('probe')+' '+row[2].toFixed(4)+' V</p>'+(wave.mark!=null?'Δ '+Math.abs(t-wave.mark).toFixed(4)+(s.mode==='dc'?' V':' ns'):'')
+  const row=sampleAt(data,t),post=overlay&&sampleAt(overlay,t),px=tx(t);
+  b+=line(px,y,px,y+h,white,1,'stroke-dasharray="4 4"')+dot(px,ty(row[1]),4,teal)+dot(px,ty(row[2]),4,postOnly?pink:amber);
+  if(post)b+=dot(px,ty(post[2]),4,pink);
+  cursorValues(t,row,post,sim.signals,postOnly)
  }
  return b
 }

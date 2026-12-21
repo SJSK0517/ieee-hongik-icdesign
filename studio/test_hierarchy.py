@@ -31,6 +31,7 @@ class Hierarchy(unittest.TestCase):
                 self.assertTrue(r["lvs"]["match"],r["lvs"])
                 self.assertGreater((work/"design.gds").stat().st_size,0)
                 self.assertTrue(r["sim"]["check"]["passed"])
+                self.assertTrue(r["post"]["check"]["passed"])
                 self.assertEqual([s["actual"] for s in r["sim"]["check"]["samples"][::3]],expected)
                 net=(work/"schematic.spice").read_text()
                 self.assertEqual(net.count(".subckt hc_inv "),1)

@@ -181,7 +181,9 @@ class MOS(unittest.TestCase):
             net=(folder/"extracted.spice").read_text()
             self.assertEqual(net.count("w=1.2 l=0.18"),4)
             self.assertEqual(net.count("w=1.6 l=0.18"),3)
-            for sim in (r["sim"],engine.simulate(Path(post),self.inv,net)):
+            self.assertEqual(r["post"]["parasitics"]["count"],6)
+            self.assertGreater(r["post"]["tphl"],r["sim"]["tphl"])
+            for sim in (r["sim"],r["post"],engine.simulate(Path(post),self.inv,net)):
                 self.assertGreater(sim["dc"][0][2],1.7)
                 self.assertLess(sim["dc"][-1][2],.1)
                 self.assertGreater(sim["tphl"],0)
