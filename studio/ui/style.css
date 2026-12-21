@@ -401,6 +401,11 @@ h2{margin-top:0}
 #connectionTabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
 #connectionTabs button{grid-column:span 2;padding:5px 1px;font-size:12px;color:#506079;background:#f5f7fb;white-space:normal;word-break:keep-all}
 #connectionTabs button:nth-child(-n+2){grid-column:span 3}
+#connectionTabs [data-category=lvs]{grid-column:1/-1}
+#connectionTabs [data-category=lvs]:not(.pending) b{color:#057958}
+#lvsInfo{font-size:12px;line-height:1.6;color:#475b75}
+#lvsInfo button{padding:2px 0;color:var(--blue);border:0;background:transparent;font-size:12px}
+#lvsInfo span{float:right;margin-top:2px;color:#687a94}
 #connectionTabs b{font:600 12px var(--mono);margin-left:3px}
 #connectionTabs .pending b{color:#b54820}
 #connectionTabs button[aria-pressed="true"]{background:#e3efff;border-color:#85b9ff;color:var(--blue)}
@@ -414,6 +419,9 @@ h2{margin-top:0}
 #connectionList .error{color:#bc253f}
 #connectionList .marked,#connectionList .marked:hover{background:#1a3045;color:var(--signal)}
 #connectionList .marked :is(em,small){color:#d1dfec}
+#connectionList [data-lvs-row]{--signal:#e04d57;padding-block:10px}
+#connectionList [data-lvs-row].marked{color:#ff8c8c;background:#25384c}
+#connectionList [data-lvs-row] small{white-space:normal;overflow-wrap:anywhere;line-height:1.5}
 #connectionDetail{padding:13px 4px;overflow:auto;max-height:34%;border-top:1px solid var(--line);font-size:12px;line-height:1.75;overflow-wrap:anywhere;color:#465875}
 #connectionDetail b{display:block;font:600 14px var(--mono);margin-bottom:5px;color:#1261cd}
 #connectionDetail p{margin:3px 0}

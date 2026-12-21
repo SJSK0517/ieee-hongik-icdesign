@@ -91,6 +91,34 @@ function fitCell(){
  boxFit([Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)])
 }
 export function focusBox([x,y,u,v]){boxFit([x-45,y-45,u+45,v+45]);draw()}
+export function focusLvs(issue){
+ const m=browserFor(s),points=[];
+ const owners=new Set();
+ for(const id of issue.ids){
+  const a=m.items.get(id);
+  if(a?.schBox)points.push(a.schBox.slice(0,2),a.schBox.slice(2));
+  if(!a||a.kind)continue;
+  for(const end of a.ends){
+   points.push([end.x,end.y]);
+   owners.add(end.name.split('.')[0])
+  }
+  for(const pin of a.pins)points.push(s.cell.pins[pin].slice(-2));
+  for(const i of a.wires){
+   const [x,y,u,v]=s.cell.wires[i];points.push([x,y],[u,v])
+  }
+ }
+ // Include the symbols at both ends so the wire has visible context.
+ for(const p of m.parts)if(p.schBox&&owners.has(p.link||p.name)){
+  points.push(p.schBox.slice(0,2),p.schBox.slice(2))
+ }
+ peerView=points.length?peerFit(points):null;
+ if(issue.box){
+  const [x,y,u,v]=issue.box;
+  const margin=issue.type==='Short'||issue.type==='Pin'?135:70;
+  boxFit([x-margin,y-margin,u+margin,v+margin])
+ }else delete views[s.view];
+ draw()
+}
 export function fit(){if(s.view==='wave')waveReset();else delete views[s.view];peerView=null;draw()}
 export function zoom(f,x=W/2,y=H/2){
  if(s.view==='wave'&&plot){
@@ -230,6 +258,12 @@ function probeClick(e,isLayout,screen,point,k,list){
  ui.mark(item?.id,e.shiftKey)
 }
 
+function peerFit(points){
+ const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+ const x=Math.min(...xs),u=Math.max(...xs),y=Math.min(...ys),v=Math.max(...ys);
+ const k=clamp(Math.min((peer.clientWidth-104)/Math.max(100,u-x),(peer.clientHeight-105)/Math.max(100,v-y)),.025,3);
+ return {x:(x+u)/2,y:(y+v)/2,k,base:k}
+}
 // The reference schematic uses the editor artwork, with a separate projection
 // and hit list. Its pointer events can never move devices or edit wires.
 function drawPeer(){
@@ -239,10 +273,7 @@ function drawPeer(){
   const c=s.cell,points=[...c.pins.map(p=>p.slice(-2)),...c.wires.flatMap(([x,y,u,v])=>[[x,y],[u,v]])];
   for(const {schBox} of browserFor(s).parts)if(schBox)points.push(schBox.slice(0,2),schBox.slice(2));
   if(!points.length)points.push([-200,-200],[200,200]);
-  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
-  const x=Math.min(...xs),u=Math.max(...xs),y=Math.min(...ys),v=Math.max(...ys);
-  const k=clamp(Math.min((w-104)/Math.max(100,u-x),(h-105)/Math.max(100,v-y)),.025,3);
-  peerView={x:(x+u)/2,y:(y+v)/2,k,base:k}
+  peerView=peerFit(points)
  }
  const view=peerView;
  view.hits=[];
@@ -449,6 +480,27 @@ function spacingMarks(paths,vias,checks){
  const msg=layer+'  '+actual+' < '+(min/100).toFixed(2)+' µm'+(count>1?'  외 '+(count-1)+'곳':'');
  if(alert.lastElementChild.textContent!==msg)alert.lastElementChild.textContent=msg;
  return b
+}
+function lvsMarker(){
+ const issue=s.lvsFocus;
+ if(!issue?.box)return '';
+ const color=markColors[0],[x,y,u,v]=issue.box;
+ let b='';
+ if(issue.edge){
+  const [a,d]=issue.edge,ends=[X(a.x),Y(a.y),X(d.x),Y(d.y)];
+  b=line(...ends,'#27060a',6,'opacity=".7"')+line(...ends,color,3,'stroke-dasharray="8 4"');
+  for(const [i,p] of issue.edge.entries()){
+   const x=X(p.x),y=Y(p.y),w=p.name.length*7.4+14;
+   const offset=i&&Math.abs(ends[0]-ends[2])<w?38:-28;
+   b+=ring(x,y,color)+rect(x-w/2,y+offset-15,w,21,'#36181f',color,'rx="4"')+
+      text(x,y+offset,p.name,white,12,'middle')
+  }
+ }else{
+  const pad=issue.type==='Pin'?12:6;
+  b=rect(X(x)-pad,Y(v)-pad,X(u)-X(x)+2*pad,Y(y)-Y(v)+2*pad,color,color,
+    'rx="4" fill-opacity=".12" stroke-width="3" stroke-dasharray="8 3"')
+ }
+ return '<g data-lvs-focus="'+issue.type+'" pointer-events="none">'+b+'</g>'
 }
 function flightWires(checks){
  const button=$('flightLines'),count=$('flightCount');
@@ -844,7 +896,7 @@ export function draw(){
  if(s.preview&&!['pan','select','ruler','via','path','mark'].includes(s.tool)){
   const [x,y]=s.preview;b+=dot(X(x),Y(y),4,amber)
  }
- if(layout())b+='<g id="routing" pointer-events="none"></g><g id="rulers" pointer-events="none"></g>';
+ if(layout())b+=lvsMarker()+'<g id="routing" pointer-events="none"></g><g id="rulers" pointer-events="none"></g>';
  $('scale').textContent=Math.round(z.k/z.base*100)+'%';svg.innerHTML=b;
  if(layout()){drawRouting(checks);drawRulers();if(s.probing)drawPeer()}
 }

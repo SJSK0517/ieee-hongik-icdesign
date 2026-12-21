@@ -5,8 +5,9 @@ import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} fr
 import {LayerFilter,frameLayer,matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
 import {cellUsers,cellNameError,suggestCellName,cellDraft,instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
-import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge} from './canvas.js';
+import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge,focusLvs} from './canvas.js';
 import {browserFor,markColors,toggleMarks} from './probe.js';
+import {lvsDebug} from './lvs.js';
 import {generateLayout} from './generate.js';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -58,6 +59,7 @@ async function api(action,data){
  const obj=await r.json();if(!r.ok)throw Error(obj.error);return obj
 }
 function apply(data,changed=false){
+ clearLvsFocus();
  s.checkSpacing=s.layoutNets=null;
  // Old geometry can still be referenced by undo, redo and the clipboard.
  for(const [k,v] of Object.entries(s.layouts||{}))if(k.startsWith('_'))data.layouts[k]??=v;
@@ -556,8 +558,8 @@ function run(mode){
   apply(data);waveReset();
   const r=s.results;
   if(r.net?.error){showReport('xschem.log');toast(r.net.error)}
+  else if(mode==='lvs'||(mode==='all'&&!r.lvs?.match))openLvs();
   else if(mode==='drc'||(mode==='all'&&r.drc?.count)){view('layout');$('inspector').scrollTop=0}
-  else if(mode==='lvs'||(mode==='all'&&!r.lvs?.match))showReport('compare.out');
   else view('wave');
   const err=Object.values(r).find(v=>v.error);if(err)toast(err.error);
  },mode==='all'?'Xschem · Magic · Netgen · ngspice 실행 중':titles[mode]+' 실행 중')
@@ -571,6 +573,7 @@ function change(mutator,sel=s.selection,input=null){
   s.sel=sel;
  }catch(e){s.cell=JSON.parse(previous);toast(e.message);render();return}
  if(previous!==JSON.stringify(s.cell)){
+  clearLvsFocus();
   s.generation=null;
   // Island numbers and unnamed wire coordinates are local to the old drawing.
   s.marks=s.marks.filter(id=>!id.startsWith('island:')&&(!id.startsWith('wire:')||isLayout()));
@@ -587,6 +590,7 @@ function change(mutator,sel=s.selection,input=null){
 }
 function undo(redo=false){
  const [from,to]=redo?[s.future,s.history]:[s.history,s.future];if(!from.length)return;
+ clearLvsFocus();
  s.checkSpacing=s.layoutNets=s.generation=null;
  to.push(JSON.stringify(s.cell));s.cell=JSON.parse(from.pop());s.sel=null;s.marks=[];
  tool(s.tool==='mark'?'mark':'select');waveReset();render()
@@ -605,6 +609,8 @@ function tool(mode){
  if(mode==='mark'&&s.tool==='path'&&s.route.started){
   toast('Enter로 배선을 마치거나 Esc로 취소한 뒤 M을 누르세요.');return
  }
+ if(mode!=='mark')clearLvsFocus();
+ if(!s.probing&&s.tab==='lvs')s.tab='nets';
  s.tool=mode;s.start=null;s.preview=null;s.drag=null;s.reverse=false;
  if(!['select','stretch'].includes(mode))s.sel=null;
  s.route=new PathDraft();s.pathSnap=false;s.mosDraft=null;s.deviceIndex=null;
@@ -1015,6 +1021,7 @@ const categories={nets:'넷',parts:'소자',opens:'미배선',missing:'미배치
 let connectionChoices=[];
 function mark(id,extend=false,fromList=false){
  const model=browserFor(s);
+ s.lvsFocus=null;
  s.marks=toggleMarks(s.marks,id,extend);
  if(s.tool==='mark'){
   if(id&&!fromList){
@@ -1041,17 +1048,73 @@ $('marks').onclick=e=>{
  if(!b)return;
  if(b.id==='clearMarks')mark();else mark(s.marks[Number(b.dataset.unmark)],true,true)
 };
+function clearLvsFocus(){
+ if(s.lvsFocus)s.marks=[];
+ s.lvsFocus=null
+}
+function openLvs(){
+ if(!results().lvs){toast('먼저 LVS를 실행하세요.');return}
+ if(s.tool==='path'&&s.route.started){toast('Enter로 배선을 마치거나 Esc로 취소하세요.');return}
+ s.lvsFocus=s.generation=null;s.marks=[];s.tab='lvs';
+ $('findConnection').value='';$('connectionList').scrollTop=0;
+ view('probe');
+ // Let both panes receive their new size before centring the first location.
+ const first=browserFor(s).debug?.issues[0];
+ if(first)requestAnimationFrame(()=>requestAnimationFrame(()=>{
+  if(s.tab==='lvs'&&s.tool==='mark'&&!s.lvsFocus&&s.browser?.debug?.issues[0]===first)selectLvs(first)
+ }))
+}
+function selectLvs(issue){
+ s.lvsFocus=issue;s.marks=issue.ids;
+ connectionRows();showMarks();focusLvs(issue)
+}
+function lvsRows(m,lvs,q){
+ const {issues,nets}=m.debug??=lvsDebug(s.cell,s.layouts,m,lvs);
+ const file=['compare.out','netgen.log','magic.log'].find(f=>s.files.includes(f));
+ $('lvsInfo').innerHTML='<div><strong>'+(lvs.match?'일치':lvs.error?'비교 중단':'불일치')+
+  '</strong> · 회로도 ↔ 레이아웃'+(nets?' · 넷 '+nets.join(' ↔ '):'')+'</div>'+
+  (file?'<button data-log="'+file+'">'+(file==='compare.out'?'비교 리포트 ↗':'실행 로그 ↗')+'</button>':'')+
+  (issues.length?'<span>'+(lvs.match?'치수 참고 ':'확인 항목 ')+issues.length+'개</span>':'');
+ const rows=[];
+ for(const [i,item] of issues.entries()){
+  const {type,title,sub}=item;
+  if(q&&![type,title,sub].join(' ').toUpperCase().includes(q))continue;
+  const selected=s.lvsFocus===item;
+  rows.push('<button data-lvs-row="'+i+'" aria-current="'+selected+'" class="'+(selected?'marked':'')+
+   '" title="'+esc(title+' · '+sub)+'"><strong>'+esc(title)+'</strong><small>'+esc(sub)+'</small><em class="error">'+type+'</em></button>')
+ }
+ const empty=lvs.match?'Netgen에서 핀, 연결, 소자 속성이 일치합니다.':lvs.error||(!lvs.debug?.length?
+  '상세 결과가 없습니다. LVS를 다시 실행하거나 비교 리포트를 확인하세요.':lvs.detail);
+ $('connectionList').innerHTML=rows.join('')||note(q?'검색 결과가 없습니다.':empty);
+ const item=s.lvsFocus;
+ const detail=$('connectionDetail');
+ if(!item){
+  detail.innerHTML=note(issues.length?'항목을 클릭하면 관련 넷이나 소자를 양쪽에서 강조합니다.':'설계를 수정한 뒤 LVS를 다시 실행하세요.');
+  if(lvs.match)detail.innerHTML=note('넷과 소자 탭에서 양쪽 설계를 추적할 수 있습니다.');
+  return
+ }
+ const hasLocation=item.ids.length||item.box;
+ const location=hasLocation?(['Open','Short'].includes(item.type)?'편집기에서 찾은 연결 후보':''):'위치가 불분명합니다. 비교 리포트를 확인하세요.';
+ detail.innerHTML='<b>'+item.type+' · '+esc(item.title)+'</b><div>'+esc(item.sub)+'</div>'+
+  '<p>'+esc(item.hint)+'</p>'+(location?note(location):'')+(item.evidence?note(item.evidence):'');
+ detail.scrollTop=0
+}
 function connectionRows(){
- const m=browserFor(s),q=$('findConnection').value.trim().toUpperCase(),tab=s.tab;
+ const m=browserFor(s),q=$('findConnection').value.trim().toUpperCase(),lvs=results().lvs;
+ if(s.tab==='lvs'&&!lvs)s.tab='nets';
+ const tab=s.tab;
  generationResult();
  const active=s.marks.at(-1),current=m.items.get(active);
  const highlighted=new Set(m.shorts.flatMap(a=>[a.from.id,a.to.id]));
  const open=new Set(m.opens.map(a=>a.net.id));
  $('connectionTabs').innerHTML=Object.entries(categories).map(([key,title])=>
   '<button data-category="'+key+'" aria-pressed="'+(tab===key)+'" class="'+
-  (m[key].length&&['opens','missing','shorts'].includes(key)?'pending':'')+'">'+title+' <b>'+m[key].length+'</b></button>').join('');
+  (m[key].length&&['opens','missing','shorts'].includes(key)?'pending':'')+'">'+title+' <b>'+m[key].length+'</b></button>').join('')+
+  (lvs?'<button data-category="lvs" aria-pressed="'+(tab==='lvs')+'" class="'+(lvs.match?'':'pending')+'">LVS Debug <b>'+badge('lvs')[0]+'</b></button>':'');
  const list=$('connectionList');
  connectionChoices=[];
+ $('lvsInfo').hidden=tab!=='lvs';
+ if(tab==='lvs')return lvsRows(m,lvs,q);
  const rows=[];
  for(const item of m[tab]){
   let id=item.id,name=item.name,sub='',extra='',state='',box,other;
@@ -1104,9 +1167,13 @@ function connectionRows(){
 $('findConnection').oninput=connectionRows;
 $('connectionTabs').onclick=e=>{
  const tab=e.target.closest('button')?.dataset.category;if(!tab)return;
- s.tab=tab;$('findConnection').value='';$('connectionList').scrollTop=0;connectionRows()
+ if(tab==='lvs')return openLvs();
+ clearLvsFocus();
+ s.tab=tab;$('findConnection').value='';$('connectionList').scrollTop=0;connectionRows();showMarks();draw()
 };
 $('connectionList').onclick=e=>{
+ const i=e.target.closest('button')?.dataset.lvsRow;
+ if(i!==undefined)return selectLvs(browserFor(s).debug.issues[Number(i)]);
  const index=e.target.closest('button')?.dataset.row;
  if(index===undefined)return;
  const {id,other,box}=connectionChoices[index];
@@ -1153,7 +1220,9 @@ function inspector(){
   if(r.net?.error)h+=block('Xschem',note(r.net.error));
   h+=block('내보내기',s.files.filter(f=>!dirty()&&/\.(sch|mag|gds|raw|spice|sym|zip)$/.test(f)).map(f=>'<p><a href="/download/'+s.name+'/'+f+'">'+f+' ↓</a></p>').join('')||note('먼저 설계를 실행하세요.'))
  }
- if(s.view!=='report'&&r.lvs)h+=block('LVS <span class="badge '+badge('lvs')[1]+'">'+badge('lvs')[0]+'</span>',note(r.lvs.error||r.lvs.detail)+'<button class="full" data-log="compare.out">비교 리포트</button>');
+ if(r.lvs)h+=block('LVS <span class="badge '+badge('lvs')[1]+'">'+badge('lvs')[0]+'</span>',
+  (s.view==='report'?'':note(r.lvs.error||r.lvs.detail))+'<button class="full" data-result="lvs">LVS Debug ↗</button>'+
+  (s.view!=='report'&&s.files.includes('compare.out')?'<button class="full" data-log="compare.out">비교 리포트</button>':''));
  $('inspector').innerHTML=h
 }
 const delay=v=>v==null?'—':v+' ps';
@@ -1232,7 +1301,7 @@ document.addEventListener('click',async e=>{
  if(d.edge)focusEdge(Number(d.edge));
  if(d.issue)focusBox(results().drc.issues[d.issue].box);
  if(d.log)showReport(d.log);
- if(d.result==='sim')view('wave');if(d.result==='drc')view('layout');if(d.result==='lvs')showReport('compare.out');
+ if(d.result==='sim')view('wave');if(d.result==='drc')view('layout');if(d.result==='lvs')openLvs();
  if(d.zoom)d.zoom==='fit'?fit():zoom(d.zoom==='in'?1.3:1/1.3);
  const fn={shrink:()=>grow(-1),grow:()=>grow(1),help:()=>$('modal').showModal(),new:()=>startCell('new'),clone:()=>startCell('clone'),
   renameCell:()=>startCell('rename'),deleteCell:()=>startCell('delete'),trashCell:()=>startCell('restore'),run:()=>run('all'),save:()=>wait(save),undo:()=>undo(),redo:()=>undo(true),remove};
@@ -1379,7 +1448,7 @@ document.addEventListener('keydown',e=>{
  if(editing&&k==='c')copy(true);
  if(editing&&k==='s')tool('stretch');
  if(k==='escape'){
-  s.sel=null;s.marks=[];
+  s.sel=null;s.marks=[];clearLvsFocus();
   if(s.probing&&s.tool==='path')s.route=new PathDraft();
   tool(s.probing?'mark':'select')
  }

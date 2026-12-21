@@ -12,6 +12,7 @@ import {nets,mosCount} from './ui/symbols.js';
 import {spacingGap,spacingChecker} from './ui/spacing.js';
 import {layoutNets} from './ui/connectivity.js';
 import {connections,browserFor,probeAt,toggleMarks} from './ui/probe.js';
+import {lvsDebug} from './ui/lvs.js';
 import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -598,6 +599,85 @@ test('flight lines link only disconnected schematic terminals and follow routing
   assert.equal(JSON.stringify(c),before);
 });
 
+const lvsRow=values=>({cells:['design','design'],nets:[4,4],badNets:[],badDevices:[],properties:[],pins:[],...values});
+function diagnose(c,result){
+  const layouts={nmos:drawing('nmos'),pmos:drawing('pmos')};
+  const mos=sign=>({ports:[{name:'D',x:0,y:sign*90},{name:'G',x:-110,y:0},
+    {name:'B',x:110,y:0},{name:'S',x:0,y:-sign*90}]});
+  const m=connections(c,layouts,{nmos:mos(-1),pmos:mos(1)});
+  return lvsDebug(c,layouts,m,result).issues
+}
+
+test('LVS locates each open pair, handles short contacts, and never guesses from net counts',()=>{
+  const c=drawing('path_inv');
+  const result={match:false,debug:[lvsRow({nets:[4,5],badNets:[[['OUT'],['XP/D','XN/D']]]})]};
+  assert.deepEqual(diagnose(c,result).map(i=>i.type),['Net']);
+  const path=c.paths.splice(4,1)[0],before=JSON.stringify(c);
+  const opens=diagnose(c,result);
+  assert.deepEqual(opens.map(i=>i.type),['Open','Open']);
+  assert.deepEqual(opens[0].ids,['pin:OUT']);
+  assert.equal(opens[0].edge[1].name,'XN.D');
+  assert.match(opens[1].evidence,/XP\/D/);
+  assert.equal(JSON.stringify(c),before);
+  assert.deepEqual(diagnose(c,{...result,match:true}),[]);
+  c.paths.push(path);
+  c.rects.push(['metal1',10,380,300,420]);
+  const shorts=diagnose(c,{match:false,debug:[lvsRow({badNets:[[['OUT','IN'],['IN']]]})]});
+  assert.ok(shorts.length&&shorts.every(i=>i.type==='Short'&&i.box.length===4));
+  assert.deepEqual(shorts[0].ids.sort(),['pin:IN','pin:OUT'])
+});
+
+test('LVS property rows target only an unambiguous gate using physical dimensions',()=>{
+  const c=cell(),p=c.devices[0];p.w=1.5;
+  const pair=[{name:'sky130_fd_pr__pfet_01v8M1',values:[['W','1.5']]},
+    {name:'sky130_fd_pr__pfet_01v81',values:[['W','3.0']]}];
+  const result={match:false,debug:[lvsRow({properties:[pair]})]};
+  const [issue]=diagnose(c,result);
+  assert.deepEqual(issue.ids,['devices:M1']);
+  assert.deepEqual(issue.box,[94,385,245,685]);
+  c.devices.push({...p,x:460});
+  assert.equal(diagnose(c,result)[0].box,undefined);
+  result.debug[0].cells=['hc_inv','hc_inv'];
+  assert.deepEqual(diagnose(c,result)[0].ids,[])
+});
+
+test('LVS distinguishes instance counts, preflight pin errors and unmatched electrical pins',()=>{
+  const c=drawing('path_inv'),n=c.placements.pop();
+  const diff=badDevices=>diagnose(c,{match:false,debug:[lvsRow({badDevices})]})[0];
+  const missing=diff([[['hc_nmosN/sky130_fd_pr__nfet_01v8M1'],[]]]);
+  assert.deepEqual(missing.ids,['instances:XN']);
+  assert.equal(missing.box,undefined);
+  c.placements.push(n,{...n,name:'XEx',x:1000});
+  const extra=diff([[[],['hc_nmosXEx']]]);
+  assert.deepEqual(extra.ids,['placements:XEx']);
+  assert.ok(extra.box);
+  const pin=diagnose(c,{match:false,debug:[lvsRow({pins:[['IN','']]})]})[0];
+  assert.deepEqual(pin.ids,['pin:IN']);
+  assert.deepEqual(pin.box,[10,400,10,400]);
+  c.labels.shift();
+  assert.equal(diagnose(c,{error:'핀 불일치'})[0].type,'Pin');
+  assert.deepEqual(diagnose(c,{error:'추출 실패'}),[])
+});
+
+test('LVS separates aggregate width from per-finger parameters, including a matching total',()=>{
+  const c=drawing('finger_inv'),p=c.placements[0];
+  p.params.nf=4;
+  const m={parts:[{name:'XP',kind:'pmos',key:'instances',i:0,id:'instances:XP',placed:0}],opens:[],shorts:[]};
+  const pair=[{name:'hc__pmos_w160_l18_f3P/sky130_fd_pr__pfet_01v8M1',values:[['W','4.800000000000001']]},
+    {name:'hc__pmos_w160_l18_f4XP/sky130_fd_pr__pfet_01v80',values:[['W','6.4']]}];
+  const result={match:false,debug:[lvsRow({properties:[pair]})]};
+  const {issues}=lvsDebug(c,{},m,result);
+  assert.equal(issues.length,1);
+  assert.deepEqual(issues[0].ids,['instances:XP']);
+  assert.match(issues[0].hint,/nf 3.*nf 4/);
+  assert.equal(issues[0].sub,'W 4.8 ↔ W 6.4');
+  p.params.w=1.2;
+  const pass={match:true,debug:[lvsRow({})]};
+  assert.match(lvsDebug(c,{},m,pass).issues[0].sub,/일치/);
+  assert.equal(pass.match,true);
+  p.params={...c.instances[0].params,bodyContact:false};
+  assert.deepEqual(lvsDebug(c,{},m,pass).issues,[])
+});
 test('multi-terminal flights use the nearest pair of pins on separate islands without cycles',()=>{
   const symbols={pad:{ports:[{name:'A',x:0,y:0}]}};
   const layouts={pad:{labels:[['A','metal1',0,0]],rects:[['metal1',-10,-10,10,10]]}};

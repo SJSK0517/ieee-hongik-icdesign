@@ -30,7 +30,7 @@ URL=f"http://{HOST}"
 LOCK=threading.Lock()
 EXPORTS={"magic.zip","design.sym","xschem.zip","design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
          "test.cir","tran.raw","dc.dat","tran.dat","xschem.log","ngspice.log",
-         "magic.log","netgen.log","compare.out","layout.tcl"}
+         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}
 NAME=hierarchy.CELL_NAME
 
 def initialize():
@@ -275,6 +275,10 @@ def process(action,body):
         saved=read(state)
         if saved["revision"]==rev:
             result=saved["results"]
+            # Older builds could accept a disconnected root port because a
+            # child matched. Keep the other stages and request a fresh LVS.
+            if "match" in result.get("lvs",{}) and "debug" not in result["lvs"]:
+                result.pop("lvs")
     if action=="run":
         engine.require(rev==body["revision"],"파일이 변경되었습니다. 셀을 다시 여세요.")
         with tempfile.TemporaryDirectory(prefix="hongik_ic_") as temp:
@@ -283,6 +287,9 @@ def process(action,body):
             folder.mkdir(parents=True,exist_ok=True)
             if not result:
                 for file in EXPORTS:
+                    (folder/file).unlink(missing_ok=True)
+            elif "lvs" in current:
+                for file in ("compare.out","compare.json","netgen.log"):
                     (folder/file).unlink(missing_ok=True)
             if "net" not in current and body["mode"]!="drc":
                 result.pop("net",None)
@@ -321,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/generate.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/generate.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:

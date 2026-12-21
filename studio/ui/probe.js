@@ -6,7 +6,7 @@ import {bounds,frameLayer} from './physical.js';
 const upper=s=>s.toUpperCase();
 export const markColors=['#ff5252','#ffbd59','#ef91ff','#80c6ff','#57ffe0','#d2f980'];
 
-function flatDevices(c){
+export function flatDevices(c,dimensions=new Map()){
   // Older hand-painted cells have no placement links. Only offer a visual
   // hint for a unique, isolated gate whose physical dimensions match.
   const hints=new Map(),poly=(c.rects||[]).filter(r=>r[0]==='poly');
@@ -14,12 +14,12 @@ function flatDevices(c){
   for(const kind of ['pmos','nmos']){
     const devices=(c.devices||[]).filter(d=>d.kind===kind&&!d.layoutName);
     if(devices.length!==1||(devices[0].nf??1)!==1)continue;
-    const d=devices[0],diff=kind==='pmos'?'pdiff':'ndiff',matches=[];
+    const d=devices[0],size=dimensions.get(d)||d,diff=kind==='pmos'?'pdiff':'ndiff',matches=[];
     for(const [layer,x,y,u,v] of c.rects){
       if(layer!==diff)continue;
       const gates=poly.filter(([,l,b,r,t])=>l<u&&r>x&&b<v&&t>y);
       if(gates.length!==1)continue;
-      const [,l,b,r,t]=gates[0],w=Math.round(d.w*100),length=Math.round(d.l*100);
+      const [,l,b,r,t]=gates[0],w=Math.round(size.w*100),length=Math.round(size.l*100);
       if((b<=y&&t>=v&&l>x&&r<u&&v-y===w&&r-l===length)||
          (l<=x&&r>=u&&b>y&&t<v&&u-x===w&&t-b===length))matches.push([x,y,u,v])
     }

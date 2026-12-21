@@ -2,6 +2,7 @@
 import json
 import zipfile
 import hierarchy
+from lvs_debug import read_debug
 import pcell
 from hierarchy import pin_role
 import sequential
@@ -283,14 +284,31 @@ def extract(work,c,children=None):
     return {"count":int(count[1]),"issues":issues[:200]}
 
 def compare(work):
-    out=invoke(work,["netgen-lvs","-batch","lvs","schematic.spice design","extracted.spice design",
-                     str(TECH/"netgen/sky130A_setup.tcl"),"compare.out"],"netgen.log")
+    cmd=["netgen-lvs","-batch","lvs","schematic.spice design","extracted.spice design",
+         str(TECH/"netgen/sky130A_setup.tcl"),"compare.out"]
+    attachment=work/"compare.json"
+    attachment.unlink(missing_ok=True)
+    try:
+        out=invoke(work,cmd+["-json"],"netgen.log")
+    except ValueError as exc:
+        if "-json" not in str(exc):
+            raise
+        out=""
+    if not out or not (work/"compare.out").exists():
+        attachment.unlink(missing_ok=True)
+        out=invoke(work,cmd,"netgen.log")
     report=(work/"compare.out").read_text()
     flags=re.search(r"property errors?|mismatch|do not match|not equivalent|failed|invalid command|pin.*differ|not matching|error:",report+"\n"+out,re.I)
+    # An earlier equivalent child must not mask a disconnected top-level
+    # port. Netgen may still report a unique match after altering pin lists.
+    pins=report.rsplit("Subcircuit pins:",1)[-1]
     passed=("Result: Circuits match uniquely." in out and
-            "Cell pin lists are equivalent." in report and not flags)
+            "Cell pin lists are equivalent." in pins and "(no matching pin)" not in pins and not flags)
     detail=next((x.strip() for x in report.splitlines() if "delta=" in x),None)
-    return {"match":passed,"detail":detail or ("핀 · 연결 · 소자 속성 일치" if passed else "compare.out에서 소자와 핀을 확인하세요.")}
+    if not passed and "(no matching pin)" in pins:
+        detail="연결되지 않은 포트가 있습니다. 핀 이름과 배선을 확인하세요."
+    return {"match":passed,"debug":read_debug(attachment),
+            "detail":detail or ("핀 · 연결 · 소자 속성 일치" if passed else "compare.out에서 소자와 핀을 확인하세요.")}
 
 def simulate(work,c,net):
     t=c["test"]

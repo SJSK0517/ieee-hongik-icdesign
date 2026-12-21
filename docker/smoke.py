@@ -30,6 +30,15 @@ def run(name):
         print(proc.stdout[-700:])
         if proc.returncode or "KLayout GDS OK" not in proc.stdout:
             raise RuntimeError("KLayout readback failed")
+    if name=="hier_dff":
+        # Work only on the in-memory copy of the packaged sample.
+        lib[name]["rects"].remove(["metal2",2946,518,3414,562])
+        with tempfile.TemporaryDirectory() as tmp:
+            lvs=engine.run(Path(tmp),lib[name],"lvs",name,lib)["lvs"]
+            assert lvs["match"] is False,lvs
+            top=next(r for r in lvs["debug"] if r["cells"]==["design","design"])
+            assert any(set(b)=={"XSLAVE/D","XMASTER/Q"} for a,b in top["badNets"]),top
+            print(name,"LVS Debug detected disconnected latch pins")
 
 
 if __name__=="__main__":
