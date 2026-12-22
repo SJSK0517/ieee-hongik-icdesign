@@ -33,10 +33,11 @@ SWEEP_LOCK=threading.Lock()
 ACTIVE_SWEEP=None
 SWEEP_FILES={"corners.csv","corners.zip"}
 TIMING_FILES={"timing.csv","timing.zip"}
+GRID_FILES={"timinggrid.csv","timinggrid.zip"}
 POST_FILES={"post.spice","post.test.cir","post.tran.raw","post.dc.dat","post.tran.dat","post.ngspice.log"}
 EXPORTS={"magic.zip","design.sym","xschem.zip","design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
          "test.cir","tran.raw","dc.dat","tran.dat","xschem.log","ngspice.log",
-         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}|POST_FILES|SWEEP_FILES|TIMING_FILES
+         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}|POST_FILES|SWEEP_FILES|TIMING_FILES|GRID_FILES
 NAME=hierarchy.CELL_NAME
 
 def initialize():
@@ -318,11 +319,26 @@ def process(action,body):
             # child matched. Keep the other stages and request a fresh LVS.
             if "match" in result.get("lvs",{}) and "debug" not in result["lvs"]:
                 result.pop("lvs")
+    if action=="timing_point":
+        grid=result.get("timingGrid",{})
+        key=body.get("key")
+        engine.require(rev==body.get("revision") and grid.get("run")==body.get("run") and
+                       isinstance(key,str) and key in grid.get("keys",[]),
+                       "설계 또는 PVT 측정 결과가 바뀌었습니다. 셀을 다시 열어 주세요.")
+        try:
+            with zipfile.ZipFile(folder/"timinggrid.zip") as archive:
+                return json.loads(archive.read(key+"/timing.json"))
+        except (zipfile.BadZipFile,KeyError,OSError):
+            raise ValueError("저장된 PVT 파형을 읽을 수 없습니다. 다시 측정하세요.") from None
     if action=="run":
         engine.require(rev==body["revision"],"파일이 변경되었습니다. 셀을 다시 여세요.")
-        with tempfile.TemporaryDirectory(prefix="hongik_ic_") as temp:
+        # A full 45-condition archive can approach the container's tmpfs limit.
+        grid=body["mode"] in ("timing_grid","timing_grid_post")
+        if grid:
+            RUNS.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="hongik_ic_",dir=RUNS if grid else None) as temp:
             work=Path(temp)
-            if body["mode"] in ("sweep","sweep_post","timing","timing_post"):
+            if grid or body["mode"] in ("sweep","sweep_post","timing","timing_post"):
                 current=run_sweep(work,cell,body,name,library,rev)
                 if current is None:
                     return {"stopped":True}
@@ -340,7 +356,7 @@ def process(action,body):
                 result.pop("post",None)
                 for file in POST_FILES:
                     (folder/file).unlink(missing_ok=True)
-            for stage,exports in (("sweep",SWEEP_FILES),("timing",TIMING_FILES)):
+            for stage,exports in (("sweep",SWEEP_FILES),("timing",TIMING_FILES),("timingGrid",GRID_FILES)):
                 if (stage in current or "net" in current or
                         ("lvs" in current and not current["lvs"].get("match") and "post" in result.get(stage,{}))):
                     result.pop(stage,None)
@@ -352,7 +368,10 @@ def process(action,body):
             state.unlink(missing_ok=True)
             for file in EXPORTS:
                 if (work/file).is_file():
-                    shutil.copyfile(work/file,folder/file)
+                    if grid:
+                        (work/file).replace(folder/file)
+                    else:
+                        shutil.copyfile(work/file,folder/file)
             store(state,{"revision":rev,"results":result})
     files=sorted(file for file in EXPORTS if result and (folder/file).is_file())
     return {"name":name,"cell":cell,"revision":rev,"results":result,"files":files,
@@ -360,17 +379,20 @@ def process(action,body):
             "cells":sorted(library),"symbols":{n:hierarchy.symbol(n,c) for n,c in library.items()}}
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self,data,mime="application/json",status=200,file=None):
+    def reply(self,data,mime="application/json",status=200,file=None,size=None):
         self.send_response(status)
         self.send_header("Content-Type",mime)
-        self.send_header("Content-Length",str(len(data)))
+        self.send_header("Content-Length",str(len(data) if size is None else size))
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Cache-Control","no-store")
         self.send_header("Content-Security-Policy","default-src 'self'; frame-ancestors 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'; base-uri 'none'")
         if file:
             self.send_header("Content-Disposition",f'attachment; filename="{file}"')
         self.end_headers()
-        self.wfile.write(data)
+        if size is None:
+            self.wfile.write(data)
+        else:
+            shutil.copyfileobj(data,self.wfile)
     def local_host(self):
         return self.headers.get("Host") in (HOST,f"localhost:{PORT}")
     def do_GET(self):
@@ -386,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
             # The simulation owns LOCK. Publish a complete read-only snapshot.
             return self.reply(encode(SWEEP_PROGRESS))
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/corners.js","/pvt.js","/timing.js","/generate.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/corners.js","/pvt.js","/timing.js","/timingGrid.js","/generate.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:
@@ -400,7 +422,8 @@ class Handler(BaseHTTPRequestHandler):
             file=RUNS/m[2]/m[3]
             if file.is_file():
                 if m[1]=="download":
-                    return self.reply(file.read_bytes(),"application/octet-stream",file=m[3])
+                    with file.open("rb") as stream:
+                        return self.reply(stream,"application/octet-stream",file=m[3],size=os.fstat(stream.fileno()).st_size)
                 if file.suffix not in (".raw",".gds",".zip"):
                     return self.reply(file.read_bytes(),"text/plain; charset=utf-8")
         self.send_error(404)
@@ -410,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             action=self.path.removeprefix("/api/")
-            engine.require(action in ("open","save","run","symbol","pcell","check_layout","rename","delete","restore","stop_sweep"),"잘못된 요청")
+            engine.require(action in ("open","save","run","symbol","pcell","check_layout","rename","delete","restore","stop_sweep","timing_point"),"잘못된 요청")
             size=int(self.headers["Content-Length"])
             engine.require(0<size<=250000,"요청 크기 오류")
             body=json.loads(self.rfile.read(size))

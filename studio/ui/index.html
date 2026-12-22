@@ -132,16 +132,34 @@
  <form id="timingForm">
   <h2 id="timingTitle">Setup / Hold 측정</h2>
   <p id="timingCell"></p>
+  <div class="pvt-axis" role="group" aria-label="측정 범위">
+   <button type="button" id="oneTiming" aria-pressed="true">단일 조건</button>
+   <button type="button" id="multiTiming" aria-pressed="false">PVT 일괄 측정</button>
+  </div>
   <fieldset>
    <legend>해석 대상</legend>
    <label><input type="radio" name="scope" value="timing" checked>회로도</label>
    <label><input type="radio" name="scope" value="timing_post">회로도 + 레이아웃</label>
   </fieldset>
-  <label class="timing-field">측정 조건<select id="timingPreset"></select></label>
-  <div class="timing-inputs">
-   <label>공정<select id="timingCorner"></select></label>
-   <label>VDD (V)<input type="number" min="1.2" max="1.98" step="any" required id="timingVdd"></label>
-   <label>온도 (°C)<input type="number" min="-40" max="125" step="any" required id="timingTemp"></label>
+  <div id="singleSetup">
+   <label class="timing-field">측정 조건<select id="timingPreset"></select></label>
+   <div class="timing-inputs">
+    <label>공정<select id="timingCorner"></select></label>
+    <label>VDD (V)<input type="number" min="1.2" max="1.98" step="any" required id="timingVdd"></label>
+    <label>온도 (°C)<input type="number" min="-40" max="125" step="any" required id="timingTemp"></label>
+   </div>
+  </div>
+  <div id="gridSetup" hidden>
+   <div id="gridPresets"><b>공정 코너</b>
+    <button type="button" id="usePvt">PVT 비교 조건 불러오기</button>
+    <button type="button" id="gridExample">2 × 2 × 2 예시</button>
+   </div>
+   <div id="gridCorners"></div>
+   <div class="timing-inputs two">
+    <label>VDD (V) · 1.2 ~ 1.98<input id="gridVdd" autocomplete="off" aria-describedby="gridHint"></label>
+    <label>온도 (°C) · −40 ~ 125<input id="gridTemp" autocomplete="off" aria-describedby="gridHint"></label>
+   </div>
+   <div id="gridHint">쉼표로 구분해 각각 1~5개를 입력하세요. 최대 45조건까지 비교합니다.</div>
   </div>
   <div class="timing-inputs two">
    <label>CLK → Q 지연 증가 허용치<select id="timingLimit">
@@ -160,6 +178,19 @@
    <button type="submit" class="primary" id="submitTiming">측정 실행</button>
   </div>
  </form>
+</dialog>
+<dialog id="timingGridDialog" aria-labelledby="gridTitle">
+ <div class="pvt-top">
+  <h2 id="gridTitle" tabindex="-1" autofocus>Setup / Hold · PVT 비교</h2>
+  <div class="pvt-axis" id="gridSources" role="group" aria-label="측정 대상"></div>
+  <button id="closeGrid" type="button">닫기</button>
+ </div>
+ <div id="gridConditions"></div>
+ <div id="gridReport"></div>
+ <div id="gridFooter">
+  <div class="corner-files" id="gridFiles"></div><div class="space"></div>
+  <button type="button" id="gridAgain">측정 설정 · 다시 실행</button>
+ </div>
 </dialog>
 <dialog id="pvtProgress" aria-labelledby="pvtRunning">
  <h2 id="pvtRunning">PVT 해석 중</h2>

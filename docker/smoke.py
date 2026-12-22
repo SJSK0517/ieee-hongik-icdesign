@@ -43,6 +43,14 @@ def run(name):
                                          for c in cases.values())
             assert (work/"timing.zip").is_file()
             print(name,"Setup / Hold", {k:c["safe"] for k,c in cases.items()})
+        with tempfile.TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            grid=engine.run(work,lib[name],"timing_grid",name,lib,corners=["ss","ff"],
+                            voltages=[1.8],temperatures=[27],options={"step":8})["timingGrid"]
+            assert all(c["valid"]==2 for c in grid["worst"]["pre"].values())
+            assert grid["worst"]["pre"]["setup_rise"]["keys"]==["ss"]
+            assert all((work/f"timinggrid.{ext}").is_file() for ext in ("csv","zip"))
+            print(name,"PVT Setup / Hold SS and FF verified")
         # Work only on the in-memory copy of the packaged sample.
         lib[name]["rects"].remove(["metal2",2946,518,3414,562])
         with tempfile.TemporaryDirectory() as tmp:

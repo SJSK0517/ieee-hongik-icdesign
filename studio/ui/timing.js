@@ -1,16 +1,20 @@
 import {sourceName} from './corners.js';
 import {conditionName} from './pvt.js';
 
-const titles={setup_rise:'Setup D ↑',setup_fall:'Setup D ↓',hold_rise:'Hold D ↑',hold_fall:'Hold D ↓'};
+export const titles={setup_rise:'Setup D ↑',setup_fall:'Setup D ↓',hold_rise:'Hold D ↑',hold_fall:'Hold D ↓'};
 const reasons={ok:'정상 캡처',slow:'CLK → Q 지연 초과',initial:'Q 초기화 실패',miss:'기대 전환 없음',
  glitch:'추가 전환 검출',unstable:'Q 안정화 실패'};
-const unbounded={below:'하한에서도 통과',invalid:'기준 파형 오류',nonmonotonic:'통과·실패가 교차함'};
+export const unbounded={below:'하한에서도 통과',invalid:'기준 파형 오류',nonmonotonic:'통과·실패가 교차함'};
 const fmt=v=>v==null?'—':Number(v).toFixed(2)+' ps';
 const label=v=>v==null?'—':v+' ps';
 const verdict=p=>p.passed?'PASS':'FAIL';
 
 export function timingView(result){
  return {side:result.post?'post':'pre',key:'setup_rise',margin:null}
+}
+export function currentTiming(results,state){
+ if(state?.gridKey)return state.run===results.timingGrid?.run?state.data:null;
+ return results.timing?.pre?results.timing:null
 }
 export function timingChoice(r,state){
  const item=r[state.side].cases[state.key];
@@ -21,7 +25,7 @@ export function timingChoice(r,state){
 }
 export function timingTools(r,state){
  const {item,main}=timingChoice(r,state);
- const sides=Object.keys(sourceName).filter(k=>r[k]).map(k=>
+ const sides=Object.keys(sourceName).filter(k=>r[k]?.cases).map(k=>
   '<button data-tside="'+k+'" aria-pressed="'+(state.side===k)+'">'+sourceName[k]+'</button>').join('');
  const controls=item.status==='bounded'?[['both','경계 겹치기'],[item.safe,'PASS'],[item.fail,'FAIL']].map(([m,txt])=>
   '<button data-tpoint="'+m+'" class="'+((state.margin??'both')===m?'on':'')+'">'+txt+'</button>').join(''):'';
@@ -34,9 +38,9 @@ export function timingTools(r,state){
 }
 export function timingSummary(r,state){
  return Object.entries(titles).map(([key,title])=>{
-  const pre=r.pre.cases[key],post=r.post?.cases[key];
-  const text=post?(pre.safe??'—')+' → '+(post.safe??'—')+' ps':label(pre.safe);
-  return '<button data-tcase="'+key+'" aria-pressed="'+(state.key===key)+'" title="'+(post?'회로도 → 레이아웃':'회로도')+'">'+
+  const pre=r.pre?.cases?.[key],post=r.post?.cases?.[key];
+  const text=r.post?(pre?.safe??'—')+' → '+(post?.safe??'—')+' ps':label(pre.safe);
+  return '<button data-tcase="'+key+'" aria-pressed="'+(state.key===key)+'" title="'+(r.post?'회로도 → 레이아웃':'회로도')+'">'+
    '<span>'+title+'</span><b>'+text+'</b></button>'
  }).join('')
 }
@@ -50,8 +54,10 @@ export function timingPanel(r,state,name,t){
  const detail=(p)=>'<div class="trial-result"><b class="'+(p.passed?'good':'bad')+'">'+verdict(p)+'</b>'+
   '<b>'+label(p.margin)+'</b><span>'+fmt(p.delay)+'</span></div><div class="detail">'+reasons[p.reason]+'</div>';
  const base=state.key.startsWith('setup')?'tCLK − tD':'tD − tCLK';
- const link=ext=>'<a download href="/download/'+name+'/timing.'+ext+'">'+ext.toUpperCase()+' ↓</a>';
- return '<section class="block timing-panel"><h3>Setup / Hold <small>'+sourceName[state.side]+' · ps</small></h3>'+
+ const link=ext=>'<a download href="/download/'+name+'/'+(state.gridKey?'timinggrid':'timing')+'.'+ext+'">'+ext.toUpperCase()+' ↓</a>';
+ const back=state.gridKey?'<button class="grid-back" data-timing="grid">‹ PVT 전체 결과'+
+  '<span>'+conditionName(cfg)+'</span></button>':'';
+ return back+'<section class="block timing-panel"><h3>Setup / Hold <small>'+sourceName[state.side]+' · ps</small></h3>'+
   '<div class="timing-row"><span>D 전이</span><b>FAIL</b><b>PASS</b></div>'+rows+
   '<div class="detail">통과 쪽 경계값 · '+cfg.step+' ps 간격'+(r.post?'<br>하단 수치는 회로도 → 레이아웃':'')+'</div></section>'+
   '<section class="block"><h3>'+titles[state.key]+'<small>'+base+'</small></h3>'+

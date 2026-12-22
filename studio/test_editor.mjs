@@ -16,7 +16,8 @@ import {lvsDebug} from './ui/lvs.js';
 import {points,sampleAt,timingRows,timingWindow,traces} from './ui/wave.js';
 import {cornerMetrics,cornerTracks,sweepView,cornerColors} from './ui/corners.js';
 import {plan,extremes,resultsTable,sliceKeys} from './ui/pvt.js';
-import {timingView,timingChoice,timingTools,captureWindow,timingStart,timingSpan} from './ui/timing.js';
+import {currentTiming,timingView,timingChoice,timingTools,captureWindow,timingStart,timingSpan,titles} from './ui/timing.js';
+import {gridComplete,gridOrder,gridReport} from './ui/timingGrid.js';
 import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -158,6 +159,42 @@ test('global PVT extrema exclude failures and missing crossings on the chosen si
   const table=resultsTable(s,view,cornerMetrics(s,view,1.8),{by:'0',dir:1});
   assert.equal((table.match(/data-pvt-focus=/g)||[]).length,12)
 });
+test('PVT timing sorts signed constraints and puts unavailable entries last in either direction',()=>{
+  const keys=['tt','ss','ff','sf'];
+  const row=safe=>({cases:{hold_rise:{safe}}});
+  const grid={keys,pre:{tt:row(-4),ss:row(-28),ff:row(null),sf:{error:'missing'}}};
+  assert.deepEqual(gridOrder(grid,'pre','hold_rise',-1),['tt','ss','ff','sf']);
+  assert.deepEqual(gridOrder(grid,'pre','hold_rise',1),['ss','tt','ff','sf']);
+  assert.deepEqual(grid.keys,['tt','ss','ff','sf'])
+});
+
+test('PVT timing shows every tied constraint, zero margins and missing coverage',()=>{
+  const keys=['ss','ff','tt'];
+  const conditions=Object.fromEntries(keys.map(corner=>[corner,{corner,vdd:1.8,temp:27}]));
+  const all=f=>Object.fromEntries(Object.keys(titles).map(k=>[k,f()]));
+  const cases=all(()=>({status:'bounded',fail:-2,safe:0}));
+  const pre={ss:{cases},ff:{cases},tt:{error:'<b>missing</b>'}};
+  const worst={pre:all(()=>({keys:['ss','ff'],safe:0,valid:2,missing:1}))};
+  const grid={keys,pre,worst,conditions};
+  const report=gridReport(grid,{side:'pre',by:'setup_fall',dir:-1},'ss');
+  assert.equal(gridComplete(grid),false);
+  assert.equal((report.match(/class="grid-max"/g)||[]).length,8);
+  assert.equal((report.match(/동률 2조건/g)||[]).length,4);
+  assert.match(report,/확정 2\/3/);assert.match(report,/0 ps/);
+  assert.match(report,/data-grid-error="tt"/);assert.doesNotMatch(report,/<b>missing/);
+  worst.pre=all(()=>({keys:[],safe:null,valid:0,missing:3}));
+  assert.match(gridReport(grid,{side:'pre',by:'temp',dir:1}),/경계 미확정/)
+});
+
+test('replacing a grid invalidates its selected waveform while keeping single-point results',()=>{
+  const results={timing:{pre:{}},timingGrid:{run:'next'}};
+  const selection={gridKey:'ff',run:'first',data:{pre:{}}};
+  assert.equal(currentTiming(results,selection),null);
+  assert.equal(currentTiming(results,{}),results.timing);
+  selection.run='next';assert.equal(currentTiming(results,selection),selection.data);
+  assert.equal(currentTiming({},selection),null)
+});
+
 test('timing viewer keeps adjacent signed trials and the two sources distinct',()=>{
   const result={pre:{cases:{}},post:{cases:{}}};
   for(const [source,margin] of [['pre',-28],['post',10]]){

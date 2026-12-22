@@ -9,7 +9,8 @@ import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge,focusLvs,f
 import {traces,timingRows} from './wave.js';
 import {cornerColors,sourceName,sweepView,cornerTracks,failed,cornerMetrics,cornerLegend,cornerTable,cornerSummary} from './corners.js';
 import {conditionName,grid,plan,extremes,resultsTable,sliceKeys,slicePanel,trackLabel} from './pvt.js';
-import {timingView,timingTools,timingPanel,timingSummary} from './timing.js';
+import {currentTiming,timingView,timingTools,timingPanel,timingSummary} from './timing.js';
+import {gridComplete,gridReport} from './timingGrid.js';
 import {browserFor,markColors,toggleMarks} from './probe.js';
 import {lvsDebug} from './lvs.js';
 import {generateLayout} from './generate.js';
@@ -69,7 +70,7 @@ function apply(data,changed=false){
  for(const [k,v] of Object.entries(s.layouts||{}))if(k.startsWith('_'))data.layouts[k]??=v;
  Object.assign(s,data);s.previewSymbol=null;s.symbolKey=null;s.saved=JSON.stringify(s.cell);
  if(changed||!s.results.sweep?.keys)s.sweepView=null;
- if(changed||!s.results.timing?.pre)s.timingView=null;
+ if(changed||!currentTiming(s.results,s.timingView))s.timingView=null;
  if(changed){
   clearTimeout(notice);$('toast').hidden=true;
   s.waveSource='both';
@@ -97,6 +98,7 @@ function openCell(name,initialView,stack=[]){
   if(initialView==='wave'&&s.results.sim?.tran)s.view='wave';
   if(initialView==='corners'&&s.results.sweep?.keys)showSweep();
   if(initialView==='timing'&&s.results.timing?.pre)showTiming();
+  if(initialView==='timinggrid'&&s.results.timingGrid?.keys)showTimingGrid();
   if(['symbol','layout'].includes(initialView))s.view=initialView;
   if(initialView==='probe'){s.probing=true;s.view='layout';s.tool='mark'}
   $('inspector').scrollTop=0
@@ -567,14 +569,17 @@ const conditions=t=>t.load+' fF · 입력 전이 '+t.rise+' ps';
 function setPvtInputs(v,t){
  $('sweepVdd').value=v.join(', ');$('sweepTemp').value=t.join(', ');countSweeps()
 }
+function cornerChoices(selected){
+ return Object.entries(cornerColors).map(([key,color])=>
+  '<label style="--color:'+color+'"><input type="checkbox" name="model" value="'+key+'" '+
+  (!selected||selected.includes(key)?'checked':'')+'>'+key.toUpperCase()+'</label>').join('')
+}
 function configureSweep(){
  const prev=results().sweep,axes=prev?.axes;
  $('sweepConditions').textContent=s.name+' · '+conditions(s.cell.test);
  sweepForm.elements.scope.value=prev?.post?'sweep_post':'sweep';
  $('lastSweep').hidden=!prev?.keys;
- $('cornerChoices').innerHTML=Object.entries(cornerColors).map(([key,color])=>
-  '<label style="--color:'+color+'"><input type="checkbox" name="model" value="'+key+'" '+
-  (!prev?.keys||(axes?.corner??prev.keys).includes(key)?'checked':'')+'>'+key.toUpperCase()+'</label>').join('');
+ $('cornerChoices').innerHTML=cornerChoices(axes?.corner??prev?.keys);
  setPvtInputs(axes?.vdd||[s.cell.test.vdd],axes?.temp||[27]);sweepDialog.showModal()
 }
 function countSweeps(){
@@ -600,7 +605,8 @@ $('lastSweep').onclick=()=>{sweepDialog.close();showSweep()};
 pvtProgress.oncancel=e=>e.preventDefault();
 async function simulateGrid({mode,corners,voltages,temperatures,points,total,options}){
  const {name,revision}=s,job=crypto.randomUUID(),paired=mode.endsWith('_post');
- $('pvtRunning').textContent=options?'Setup / Hold 측정 중':'PVT 해석 중';
+ const batch=options&&points;
+ $('pvtRunning').textContent=batch?'Setup / Hold · PVT '+points.length+'조건':options?'Setup / Hold 측정 중':'PVT 해석 중';
  const stop=$('stopPvt'),step=$('pvtStep'),bar=$('pvtBar'),count=$('pvtDone');
  let active=true,timer,stopping=false,started;
  const duration=ms=>{
@@ -613,7 +619,7 @@ async function simulateGrid({mode,corners,voltages,temperatures,points,total,opt
  stop.onclick=async()=>{
   if(!active||stopping)return;
   stopping=true;stop.disabled=true;
-  step.textContent='현재 해석이 끝나면 중지합니다.';
+  step.textContent='진행 중인 해석이 끝나면 중지합니다.';
   try{
    const r=await api('stop_sweep',{job});
    if(active&&!r.stopping)step.textContent='결과 정리 중'
@@ -626,8 +632,12 @@ async function simulateGrid({mode,corners,voltages,temperatures,points,total,opt
    const p=await (await fetch('/sweep-progress',{cache:'no-store'})).json();
    if(active&&!stopping&&p.name===name&&p.revision===revision&&p.mode===mode&&p.total===total){
     stop.disabled=false;
-    step.textContent=options?sourceName[p.source]+' · '+p.corner+'단계 · '+conditionName(options):
-     conditionName(points[Math.floor(p.done/(paired?2:1))])+' · '+sourceName[p.source];
+    if(batch){
+     const [corner,v='v0',t='t0']=p.corner.split('_');
+     const point={corner,vdd:voltages[Number(v.slice(1))],temp:temperatures[Number(t.slice(1))]};
+     step.textContent=p.done===total?'파형과 결과표 저장 중':conditionName(point)+' · '+sourceName[p.source]
+    }else step.textContent=options?sourceName[p.source]+' · '+p.corner+'단계 · '+conditionName(options):
+      conditionName(points[Math.floor(p.done/(paired?2:1))])+' · '+sourceName[p.source];
     started??=performance.now();
     const remain=p.done>0?(performance.now()-started)*(total-p.done)/p.done:0;
     bar.value=p.done;count.textContent=p.done+' / '+total+' 완료'+(remain>0?' · 약 '+duration(remain)+' 남음':'')
@@ -657,28 +667,64 @@ sweepForm.onsubmit=e=>{
  },'PVT 해석 준비 중')
 };
 const timingDialog=$('timingDialog'),timingForm=$('timingForm');
-const inTiming=()=>s.view==='wave'&&s.timingView&&results().timing?.pre;
+const gridDialog=$('timingGridDialog');
+const inTiming=()=>s.view==='wave'&&s.timingView&&currentTiming(results(),s.timingView);
+const batching=()=>!$('gridSetup').hidden;
 function timingSpec(){
- const mode=timingForm.elements.scope.value;
- const options={corner:$('timingCorner').value,vdd:$('timingVdd').valueAsNumber,temp:$('timingTemp').valueAsNumber,
-  limit:Number($('timingLimit').value),step:Number($('timingStep').value)};
- const count=mode==='timing_post'?2:1;
+ const scope=timingForm.elements.scope.value,paired=scope==='timing_post';
+ const options={limit:Number($('timingLimit').value),step:Number($('timingStep').value)};
  const rounds=1+Math.ceil(Math.log2(512/options.step)/2);
- $('timingCount').textContent='D 상승·하강 × Setup·Hold · 최대 '+rounds*count+'단계'+
-  (count===2?' · LVS 일치 후 기생 C 반영':'')+(dirty()?' · 변경 내용 저장 후 실행':'');
- return {mode,options,total:rounds*count}
+ const spec={mode:scope,options};
+ let caption='D 상승·하강 × Setup·Hold';
+ if(batching()){
+  try{
+   Object.assign(spec,plan(new FormData(timingForm).getAll('model'),$('gridVdd').value,$('gridTemp').value));
+  }catch(e){
+   $('submitTiming').disabled=true;$('timingCount').textContent=e.message;return
+  }
+  spec.mode=paired?'timing_grid_post':'timing_grid';
+  caption=[spec.corners.length,spec.voltages.length,spec.temperatures.length].join(' × ')+' = '+spec.points.length+'조건'
+ }else Object.assign(options,{corner:$('timingCorner').value,vdd:$('timingVdd').valueAsNumber,temp:$('timingTemp').valueAsNumber});
+ spec.total=rounds*(paired?2:1)*(spec.points?.length??1);
+ $('submitTiming').disabled=false;
+ $('timingCount').textContent=caption+' · 최대 '+spec.total+'단계'+
+  (paired?' · LVS 일치 후 기생 C 반영':'')+(dirty()?' · 변경 내용 저장 후 실행':'');
+ return spec
 }
+function setTimingAxes(axes){
+ $('gridCorners').innerHTML=cornerChoices(axes.corner);
+ $('gridVdd').value=axes.vdd.join(', ');$('gridTemp').value=axes.temp.join(', ');
+ timingSpec()
+}
+function timingMode(batch){
+ $('oneTiming').setAttribute('aria-pressed',String(!batch));
+ $('multiTiming').setAttribute('aria-pressed',String(batch));
+ $('singleSetup').hidden=batch;$('gridSetup').hidden=!batch;
+ for(const input of $('singleSetup').querySelectorAll('input,select'))input.disabled=batch;
+ const prev=batch?results().timingGrid:results().timing;
+ $('lastTiming').hidden=!prev?.pre;
+ $('lastTiming').textContent=batch?'이전 PVT 결과':'이전 결과';
+ $('submitTiming').textContent=batch?'일괄 측정 실행':'측정 실행';
+ if(prev?.config){
+  timingForm.elements.scope.value=prev.post?'timing_post':'timing';
+  $('timingStep').value=prev.config.step;$('timingLimit').value=prev.config.limit
+ }
+ timingSpec()
+}
+$('oneTiming').onclick=()=>timingMode(false);
+$('multiTiming').onclick=()=>timingMode(true);
+$('usePvt').onclick=()=>setTimingAxes(results().sweep.axes);
+$('gridExample').onclick=()=>setTimingAxes({corner:['ss','ff'],vdd:[1.62,1.98],temp:[-40,125]});
 function timingPreset(point){
  $('timingCorner').value=point.corner;
  $('timingVdd').value=point.vdd;
  $('timingTemp').value=point.temp;
  timingSpec()
 }
-function configureTiming(){
+function configureTiming(batch=!!(inTiming()&&s.timingView.gridKey)){
  const t=s.cell.test,r=results(),previous=r.timing?.config;
  if(t.bench!=='dff')return;
  $('timingCell').textContent=s.name+' · CLK ↑ · '+conditions(t);
- $('lastTiming').hidden=!previous;
  timingForm.elements.scope.value=(previous?r.timing.post:s.cell.labels?.length)?'timing_post':'timing';
  $('timingCorner').innerHTML=Object.keys(cornerColors).map(k=>'<option value="'+k+'">'+k.toUpperCase()+'</option>').join('');
  $('timingStep').value=previous?.step??2;$('timingLimit').value=previous?.limit??10;
@@ -693,18 +739,21 @@ function configureTiming(){
   const p=select.value==='cell'?defaults:select.value==='last'?previous:points[select.value];
   if(p)timingPreset(p)
  };
- select.onchange();timingDialog.showModal()
+ $('usePvt').hidden=!r.sweep?.axes;
+ setTimingAxes(r.timingGrid?.axes??{corner:['tt','ss','ff'],vdd:[t.vdd],temp:[27]});
+ select.onchange();timingMode(batch);timingDialog.showModal()
 }
 timingForm.oninput=e=>{
  if(['timingVdd','timingTemp','timingCorner'].includes(e.target.id))$('timingPreset').value='custom';
  timingSpec()
 };
 $('cancelTiming').onclick=()=>timingDialog.close();
-$('lastTiming').onclick=()=>{timingDialog.close();showTiming()};
+$('lastTiming').onclick=()=>{timingDialog.close();if(batching())showTimingGrid();else showTiming()};
 timingForm.onsubmit=e=>{
  e.preventDefault();
  if(s.busy)return;
  const spec=timingSpec();
+ if(!spec)return;
  timingDialog.close();
  wait(async()=>{
   await save();
@@ -713,11 +762,58 @@ timingForm.onsubmit=e=>{
   apply(data);
   const r=s.results;
   if(r.net?.error){showReport('xschem.log');toast(r.net.error)}
-  else if(spec.mode==='timing_post'&&!r.lvs?.match)openLvs();
+  else if(spec.mode.endsWith('_post')&&!r.lvs?.match)openLvs();
+  else if(spec.points){
+   if(!r.timingGrid?.keys)toast(r.timingGrid?.error||r.timingGrid?.skipped||'PVT 측정 결과를 확인하세요.');
+   else showTimingGrid()
+  }
   else if(!r.timing?.pre)toast(r.timing?.error||r.timing?.skipped||'측정 결과를 확인하세요.');
   else showTiming()
  },'Setup / Hold 측정 준비 중')
 };
+let gridView;
+function renderGrid(){
+ const g=results().timingGrid;
+ $('gridSources').innerHTML=Object.entries(sourceName).filter(([k])=>g[k]).map(([k,label])=>
+  '<button data-grid-side="'+k+'" aria-pressed="'+(k===gridView.side)+'">'+label+'</button>').join('');
+ $('gridReport').innerHTML=gridReport(g,gridView,s.timingView?.gridKey);
+}
+function showTimingGrid(){
+ const g=results().timingGrid;
+ if(!g?.keys)return;
+ const selected=s.timingView?.gridKey?s.timingView:null;
+ gridView={side:selected?.side??(g.post?'post':'pre'),by:selected?.key??'setup_rise',dir:-1};
+ $('gridConditions').textContent=[s.name,g.keys.length+'조건',conditions(s.cell.test),
+  g.config.limit?'CLK → Q +'+g.config.limit+'%':'기능만 판정','간격 '+g.config.step+' ps'].join(' · ');
+ $('gridFiles').innerHTML=['csv','zip'].map(ext=>'<a download href="/download/'+s.name+'/timinggrid.'+ext+'">'+
+  (ext==='csv'?'경계 CSV':'전체 파형 ZIP')+' ↓</a>').join('');
+ renderGrid();gridDialog.showModal();
+ $('gridRows').querySelector('.current')?.scrollIntoView({block:'nearest'})
+}
+$('closeGrid').onclick=()=>gridDialog.close();
+$('gridAgain').onclick=()=>{gridDialog.close();configureTiming(true)};
+gridDialog.addEventListener('click',e=>{
+ const d=e.target.closest('button')?.dataset;
+ if(!d||s.busy)return;
+ if(d.gridSide){gridView.side=d.gridSide;renderGrid()}
+ if(d.gridSort){
+  gridView.dir=gridView.by===d.gridSort?-gridView.dir:d.gridSort.includes('_')?-1:1;
+  gridView.by=d.gridSort;renderGrid()
+ }
+ if(d.gridError){
+  const error=results().timingGrid[gridView.side][d.gridError].error;
+  e.target.textContent=error;e.target.title=error
+ }
+ if(d.condition){
+  const run=results().timingGrid.run,gridKey=d.condition,side=gridView.side;
+  gridDialog.close();
+  wait(async()=>{
+   const data=await api('timing_point',{name:s.name,revision:s.revision,key:gridKey,run});
+   s.timingView={side,key:d.check,margin:null,gridKey,run,data};
+   s.sweepView=null;s.mode='tran';waveReset();view('wave');$('inspector').scrollTop=0
+  },'PVT 측정 파형 여는 중')
+ }
+});
 function showTiming(){
  const data=results().timing;
  if(!data?.pre)return;
@@ -1010,8 +1106,9 @@ function library(){
   (sweep?.keys?'<b class="badge '+(errors?'bad':'good')+'">'+(errors?'확인':sweep.keys.length+'개')+'</b>':'<b class="badge">＋</b>')+'</button>');
  if(s.cell.test.bench==='dff'){
   const r=results().timing,ok=r?.pre&&[r.pre,r.post].filter(Boolean).every(d=>Object.values(d.cases).every(c=>c.status==='bounded'));
-  $('actions').insertAdjacentHTML('beforeend','<button id="measureTiming" data-timing="config" aria-haspopup="dialog"><span>Setup / Hold<small>DFF · CLK ↑</small></span>'+
-   (r?'<b class="badge '+(ok?'good':'bad')+'">'+(ok?'완료':'확인')+'</b>':'<b class="badge">＋</b>')+'</button>')
+  const batch=results().timingGrid,done=batch?gridComplete(batch):ok;
+  $('actions').insertAdjacentHTML('beforeend','<button id="measureTiming" data-timing="config" aria-haspopup="dialog"><span>Setup / Hold<small>단일 · PVT 일괄</small></span>'+
+   (batch||r?'<b class="badge '+(done?'good':'bad')+'">'+(done?batch?batch.keys.length+'개':'완료':'확인')+'</b>':'<b class="badge">＋</b>')+'</button>')
  }
  $('files').innerHTML=!s.files.length||dirty()?'<p class="detail">실행 후 파일이 표시됩니다.</p>':s.files.map(f=>{
   const a='<a href="/download/'+s.name+'/'+f+'" title="'+f+' 다운로드" download>↓</a>';
@@ -1103,7 +1200,7 @@ function toolbar(){
    '<button data-view="sch">회로도 ↗</button>';
   $('hint').textContent='오른쪽에서 모양과 핀 위치 편집 · 위쪽 저장 버튼으로 적용'
  }else if(inTiming()){
-  t=timingTools(results().timing,s.timingView);
+  t=timingTools(inTiming(),s.timingView);
   $('hint').textContent='CLK 상승 0 ps · 휠 확대 · 클릭 기준선 고정 · 더블클릭 전체 보기'
  }else if(wave){
   const {post,sweep,timing}=results(),timed=s.cell.test.bench&&s.cell.test.bench!=='dc';
@@ -1121,6 +1218,7 @@ function toolbar(){
   }else{
    if(sweep?.keys)t+='<button data-sweep="show">PVT 비교 ↗</button>';
    if(timing?.pre)t+='<button data-timing="show">Setup / Hold ↗</button>';
+   if(results().timingGrid?.keys)t+='<button data-timing="grid">PVT 타이밍 ↗</button>';
    if(post?.tran){
     t+='<span class="separator"></span><div id="waveSource" role="group" aria-label="파형 비교">'+
      [['pre','회로도'],['both','겹쳐 보기'],['post','레이아웃']].map(([key,label])=>
@@ -1536,7 +1634,7 @@ function inspector(){
  if(browsing){$('inspector').replaceChildren();connectionRows();return}
  let h='',c=s.cell,r=results(),t=c.test;
  if(inTiming()){
-  $('inspector').innerHTML=timingPanel(r.timing,s.timingView,s.name,t);
+  $('inspector').innerHTML=timingPanel(inTiming(),s.timingView,s.name,t);
   return
  }
  if(inSweep()){
@@ -1585,7 +1683,7 @@ const delay=v=>v==null?'—':v+' ps';
 function summary(){
  const r=results();
  if(inTiming()){
-  $('summary').innerHTML=timingSummary(r.timing,s.timingView);
+  $('summary').innerHTML=timingSummary(inTiming(),s.timingView);
   return
  }
  if(inSweep()){
@@ -1603,7 +1701,7 @@ function summary(){
 }
 function render(){
  if(!s.cell)return;
- const hash='#'+s.name+(s.probing?'/probe':inTiming()?'/timing':inSweep()?'/corners':['symbol','wave','layout'].includes(s.view)?'/'+s.view:'');
+ const hash='#'+s.name+(s.probing?'/probe':inTiming()?(s.timingView.gridKey?'/timinggrid':'/timing'):inSweep()?'/corners':['symbol','wave','layout'].includes(s.view)?'/'+s.view:'');
  if(location.hash!==hash)history.replaceState(null,'',hash);
  updateSymbol();library();toolbar();inspector();layerPanel();summary();showMarks();draw()
 }
@@ -1612,6 +1710,7 @@ document.addEventListener('click',async e=>{
  const d=el.dataset;
  if(d.timing==='config'){configureTiming();return}
  if(d.timing==='show'){showTiming();return}
+ if(d.timing==='grid'){showTimingGrid();return}
  if(inTiming()&&(d.timing||d.tcase||d.tside||d.tpoint!==undefined)){selectTiming(d);return}
  if(d.sweep==='config'){configureSweep();return}
  if(d.sweep==='show'){showSweep();return}
@@ -1779,7 +1878,7 @@ document.addEventListener('change',e=>{
  }
 });
 document.addEventListener('keydown',e=>{
- if(cellDialog.open||sweepDialog.open||pvtDialog.open||timingDialog.open){
+ if(cellDialog.open||sweepDialog.open||pvtDialog.open||timingDialog.open||gridDialog.open){
   if((e.ctrlKey||e.metaKey)&&e.code==='KeyS')e.preventDefault();
   return
  }
@@ -1849,7 +1948,7 @@ document.addEventListener('keydown',e=>{
 });
 setup(s,{mark,change,allowDrawing,routeStatus,finishPath,placeVia,addRuler,readRuler,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
 function fromLink(){
- const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|corners|timing|symbol|layout|probe))?$/);
+ const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|corners|timing|timinggrid|symbol|layout|probe))?$/);
  openCell(entry?.[1]||'inv',entry?.[2])
 }
 window.addEventListener('hashchange',fromLink);

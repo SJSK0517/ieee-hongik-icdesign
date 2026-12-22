@@ -1,7 +1,7 @@
 import {mosLabel} from './mos.js';
 import {points,sampleAt,timingWindow,traces} from './wave.js';
 import {cornerTracks} from './corners.js';
-import {timingChoice,captureWindow,timingStart,timingSpan} from './timing.js';
+import {currentTiming,timingChoice,captureWindow,timingStart,timingSpan} from './timing.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
 import {spacingChecker} from './spacing.js';
 import {layoutNets} from './connectivity.js';
@@ -958,9 +958,10 @@ function timingPlot(r,state){
 }
 function wavePlot(){
  const r=ui.results(),{main,other,postOnly}=traces(r,s.waveSource);
- if(s.timingView&&r.timing?.pre){
+ const timing=currentTiming(r,s.timingView);
+ if(s.timingView&&timing){
   if($('sample'))$('sample').replaceChildren();
-  return timingPlot(r.timing,s.timingView)
+  return timingPlot(timing,s.timingView)
  }
  const comparing=s.sweepView&&r.sweep?.keys;
  const outputs=comparing?cornerTracks(r.sweep,s.sweepView):

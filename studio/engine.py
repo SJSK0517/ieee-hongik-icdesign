@@ -9,6 +9,7 @@ from hierarchy import pin_role
 import sequential
 import sweep
 import timing
+import timing_grid
 import os
 import re
 import subprocess
@@ -460,10 +461,14 @@ def catalog(folder):
 
 def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temperatures=None,progress=None,options=None):
     validate(c)
-    measuring=mode in ("timing","timing_post")
+    grid=mode in ("timing_grid","timing_grid_post")
+    measuring=grid or mode in ("timing","timing_post")
     if measuring:
+        if grid:
+            require(isinstance(options,dict) and set(options)<= {"step","limit"} and corners is not None and
+                    voltages is not None and temperatures is not None,"PVT 측정 조건을 확인하세요.")
         cfg=timing.settings(c["test"],{} if options is None else options,CORNERS)
-    sweeping=mode in ("sweep","sweep_post")
+    sweeping=grid or mode in ("sweep","sweep_post")
     if sweeping:
         if corners is None:
             corners=list(CORNERS)
@@ -481,7 +486,7 @@ def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temp
     sch,children=pcell.expand(c,children,False)
     mask,masks=pcell.expand(c,masks,True)
     require(measuring or sweeping or mode in ("sim","drc","lvs","post","all"),"실행 모드 오류")
-    paired=mode in ("post","all","sweep_post","timing_post")
+    paired=mode in ("post","all","sweep_post","timing_post","timing_grid_post")
     results={}
     def attempt(stage,fn):
         try:
@@ -490,7 +495,7 @@ def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temp
             results[stage]={"error":str(e)}
     if mode!="drc":
         net=attempt("net",lambda:netlist(work,sch,name,children))
-    if mode not in ("sim","sweep","timing"):
+    if mode not in ("sim","sweep","timing","timing_grid"):
         drc=attempt("drc",lambda:extract(work,mask,masks,post=paired))
         if drc is not None:
             results["drc"]=drc
@@ -509,7 +514,7 @@ def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temp
         if value:
             results["lvs"]=value
     if sweeping or measuring:
-        stage="timing" if measuring else "sweep"
+        stage="timingGrid" if grid else "timing" if measuring else "sweep"
         if not net or (paired and not results["lvs"].get("match")):
             (work/"post.spice").unlink(missing_ok=True)
             results[stage]={"skipped":"넷리스트와 LVS 결과를 확인하세요."}
@@ -523,6 +528,8 @@ def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temp
                     decks={"pre":net}
                     if paired:
                         decks["post"]=physical
+                    if grid:
+                        return timing_grid.run(work,c,axes,cfg,decks,simulation_header,invoke,progress)
                     return timing.run(work,c,cfg,decks,simulation_header,invoke,progress)
                 return sweep.run(work,c,axes,net,physical,simulate,progress)
             value=attempt(stage,characterize)

@@ -282,7 +282,68 @@ h2{margin-top:0}
 #actions #measureTiming{border:1px solid #d7d4f6;background:#f1f0ff;color:#504393;margin-top:4px}
 #actions #measureTiming:hover{background:#e8e5ff}
 #actions #measureTiming .badge{padding-inline:5px}
-#timingDialog{width:min(500px,95vw)}
+#timingDialog{width:min(520px,95vw);max-height:96dvh}
+#timingForm .pvt-axis button{font-size:14px;padding:7px}
+#gridPresets,#gridFooter,.grid-guide{display:flex;align-items:center;gap:8px}
+#gridPresets{margin-bottom:8px;font-size:13px}
+#gridPresets b{margin-right:auto}
+#gridPresets button{font-size:12px;color:#27578f;padding:4px 8px}
+#gridCorners label{display:flex;align-items:center;gap:6px;cursor:pointer}
+#gridCorners input{margin:0}
+#gridSetup .timing-inputs input{min-width:0;width:100%;font:14px var(--mono);padding:9px}
+#gridHint,#gridConditions,.grid-guide span{font-size:12px;color:#52657d}
+#gridHint,#gridConditions{margin-top:8px}
+#timingForm:has(#submitTiming:disabled) #timingCount{background:#fff0f1;color:#ae3143}
+#timingGridDialog{width:min(946px,96vw);max-width:96vw;max-height:96dvh}
+#timingGridDialog button{font-size:13px}
+#gridTitle:focus{outline:none}
+#gridSources{width:192px;margin-right:6px}
+#gridConditions{font-size:13px}
+.grid-guide{margin:18px 0 9px;justify-content:space-between}
+#gridCards{display:grid;gap:9px;grid-template-columns:repeat(4,minmax(0,1fr))}
+#gridCards button{display:grid;align-content:start;color:#223e62;border-color:#ccdfef;background:#f2f7ff;text-align:left;white-space:normal;padding:10px 13px}
+#gridCards button:hover:not(:disabled){background:#e2edff;border-color:#70a7ec}
+#gridCards span,#gridCards small{display:block}
+#gridCards span:nth-child(3){font:13px var(--mono);color:#4b607d}
+#gridCards small{margin-top:5px}
+#gridCards b{display:block;font:600 21px var(--mono);color:#114c9c;margin:6px 0}
+#gridReport .incomplete,#gridReport .grid-error{font-size:12px;color:#ae3143}
+#gridReport p{margin:8px 0}
+#gridRows{max-height:clamp(210px,96dvh - 380px,60dvh);overflow:auto;border:1px solid var(--line);border-radius:7px;scroll-padding-top:42px}
+#gridRows table{width:100%;text-align:right;border-collapse:collapse;font:14px var(--mono);white-space:nowrap}
+#gridRows th{position:sticky;top:0;background:#f1f5fa;z-index:1}
+#gridRows :is(th,td){padding:3px 10px;border-bottom:1px solid var(--line)}
+#gridRows td:nth-child(3){padding-right:16px}
+#gridRows tr:last-child td{border-bottom:none}
+#gridRows tr:hover,#gridRows tr.current{background:#f0f7ff}
+#gridRows tr.current{box-shadow:inset 3px 0 var(--blue)}
+#gridRows :is(th,td):first-child{text-align:left;padding-left:16px}
+#gridRows button{border:0;background:transparent;padding:6px 8px}
+#gridRows th button{font:600 13px 'Segoe UI',sans-serif;color:#455e7a;padding:7px 0}
+#gridRows th[aria-sort] button,#gridRows th button:hover{color:#175bc1}
+#gridRows td button{font:600 14px var(--mono);min-width:62px;color:#31577f;text-align:right}
+#gridRows td .grid-max{background:#ffe9cf;color:#934006}
+#gridRows td button:hover{box-shadow:inset 0 0 0 1px #7ba9e4;background:#daeaff;color:#124d9c}
+#gridRows td .grid-error{max-width:420px;overflow-wrap:anywhere;white-space:pre-wrap;text-align:left}
+#gridFooter{margin-top:15px}
+#gridFiles{margin:0;width:248px}
+#gridFiles a{padding:8px 4px}
+.grid-back{width:100%;text-align:left;background:#eaf3ff;color:#1456a7;border:0;border-radius:0;padding:11px 15px;font-size:13px}
+.grid-back span{display:block;font:13px var(--mono);margin-top:4px}
+@media(max-height:760px){
+ #timingDialog,#timingGridDialog{padding:16px 20px}
+ #timingDialog #timingForm fieldset{margin-block:10px}
+ #timingDialog .timing-inputs,#timingDialog .timing-explain,#timingDialog .cell-actions{margin-top:9px}
+ #timingDialog p{margin:6px 0}
+ #gridRows{max-height:39dvh}
+ .grid-guide{margin-top:12px}
+}
+@media(max-width:910px){
+ #gridCards{gap:5px}
+ #gridCards button{padding:8px}
+ #gridCards span:nth-child(3){font-size:11px}
+ #gridRows :is(th,td){padding-inline:5px}
+}
 #timingTitle{margin:0;font-size:19px}
 #timingCell{color:var(--muted);font-size:13px}
 #timingForm fieldset{display:flex;gap:20px;margin:18px 0;padding:0;border:0}
@@ -327,10 +388,10 @@ button.timing-row[aria-pressed=true]{background:#ecf4ff;box-shadow:inset 3px 0 #
 #sweepDialog legend{font-weight:700;font-size:13px;margin-bottom:9px}
 #sweepDialog label{display:flex;gap:7px;align-items:center;cursor:pointer;font-size:14px}
 #sweepDialog input{margin:0;accent-color:var(--blue);width:15px;height:15px}
-#cornerChoices{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;width:100%}
-#cornerChoices label{border-radius:6px;border:1px solid var(--line);background:#f7f9fc;padding:10px 2px;justify-content:center;font:600 15px var(--mono)}
-#cornerChoices label:has(input:checked){color:#fff;background:#1a2b40;border-color:#1a2b40;box-shadow:inset 0 -3px var(--color)}
-#cornerChoices input{accent-color:var(--color)}
+:is(#cornerChoices,#gridCorners){display:grid;grid-template-columns:repeat(5,1fr);gap:7px;width:100%}
+:is(#cornerChoices,#gridCorners) label{border-radius:6px;border:1px solid var(--line);background:#f7f9fc;padding:10px 2px;justify-content:center;font:600 15px var(--mono)}
+:is(#cornerChoices,#gridCorners) label:has(input:checked){color:#fff;background:#1a2b40;border-color:#1a2b40;box-shadow:inset 0 -3px var(--color)}
+:is(#cornerChoices,#gridCorners) input{accent-color:var(--color)}
 #sweepCount{color:#3a5e84;font-size:13px;margin-top:15px}
 #cornerLegend{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
 #tools #cornerLegend button,.corner-row span{display:flex;gap:6px;align-items:center}

@@ -149,56 +149,69 @@ def refine(case,step):
     return list(range(lo+max(step,(hi-lo)//4),hi,max(step,(hi-lo)//4)))
 
 
-def run(work,cell,cfg,decks,prepare,invoke,progress):
+def rounds(step):
+    return 1+math.ceil(math.log(512/step,4))
+
+
+def characterize(folder,cell,cfg,net,prepare,invoke,advance):
     t={**cell["test"],"vdd":cfg["vdd"],"corner":cfg["corner"],"temperature":cfg["temp"]}
-    variant={**cell,"test":t}
+    folder.mkdir()
+    header,signals=prepare({**cell,"test":t},net)
+    cases={}
+    points={k:{} for k in CASES}
+    for i in range(rounds(cfg["step"])):
+        batch=[(k,m,f"{k}_{m}") for k in CASES for m in refine(cases.get(k),cfg["step"])]
+        if not batch:
+            break
+        advance(i)
+        stem=f"round{i+1}"
+        deck=stem+".cir"
+        (folder/deck).write_text(header+stimulus(t,batch,cfg["step"]))
+        invoke(folder,["ngspice","-b",deck],stem+".log")
+        for key,margin,filename in batch:
+            trial=measure(read_rows(folder/(filename+".dat")),key,margin,t["vdd"])
+            trial["file"]=filename+".dat"
+            points[key][margin]=trial
+        for key in CASES:
+            cases[key]=classify(points[key],cfg["limit"])
+    return {"signals":signals,"cases":cases}
+
+
+def run(work,cell,cfg,decks,prepare,invoke,progress):
     result={"config":cfg}
-    rounds=1+math.ceil(math.log(512/cfg["step"],4))
-    total=rounds*len(decks)
+    count=rounds(cfg["step"])
     for index,(side,net) in enumerate(decks.items()):
-        folder=work/side
-        folder.mkdir()
-        header,signals=prepare(variant,net)
-        cases={}
-        points={k:{} for k in CASES}
-        result[side]={"signals":signals,"cases":cases}
-        for i in range(rounds):
-            batch=[(k,m,f"{k}_{m}") for k in CASES for m in refine(cases.get(k),cfg["step"])]
-            if not batch:
-                break
+        def advance(i):
             if progress:
-                progress(str(i+1),side,index*rounds+i,total)
-            stem=f"round{i+1}"
-            deck=stem+".cir"
-            (folder/deck).write_text(header+stimulus(t,batch,cfg["step"]))
-            invoke(folder,["ngspice","-b",deck],stem+".log")
-            for key,margin,filename in batch:
-                trial=measure(read_rows(folder/(filename+".dat")),key,margin,t["vdd"])
-                trial["file"]=filename+".dat"
-                points[key][margin]=trial
-            for key in CASES:
-                cases[key]=classify(points[key],cfg["limit"])
-    export(work,result,t)
+                progress(str(i+1),side,index*count+i,count*len(decks))
+        result[side]=characterize(work/side,cell,cfg,net,prepare,invoke,advance)
+    export(work,result,cell["test"])
     return result
+
+
+TRIAL_FIELDS=["source","check","data_edge","margin_ps","d_minus_clk_ps","clk_q_ps",
+              "status","reason","nominal_ps","max_ps","boundary","fail_ps","safe_ps",
+              "corner","vdd_v","temperature_c","load_ff","slew_ps","limit_percent","step_ps","file"]
+
+
+def trial_rows(side,cases,cfg,t,prefix=""):
+    for key,case in cases.items():
+        for p in case["trials"]:
+            yield [side,*key.split("_"),p["margin"],p["dataPs"],p["delay"],
+                   "PASS" if p["passed"] else "FAIL",p["reason"],case["nominal"],
+                   case["maximum"],case["status"],case["fail"],case["safe"],
+                   cfg["corner"],cfg["vdd"],cfg["temp"],t["load"],t["rise"],
+                   cfg["limit"],cfg["step"],prefix+side+"/"+p["file"]]
 
 
 def export(work,result,t):
     cfg=result["config"]
     with (work/"timing.csv").open("w",encoding="utf-8",newline="") as f:
         writer=csv.writer(f)
-        writer.writerow(["source","check","data_edge","margin_ps","d_minus_clk_ps","clk_q_ps",
-                         "status","reason","nominal_ps","max_ps","boundary","fail_ps","safe_ps",
-                         "corner","vdd_v","temperature_c","load_ff","slew_ps","limit_percent","step_ps","file"])
+        writer.writerow(TRIAL_FIELDS)
         for side in ("pre","post"):
-            if side not in result:
-                continue
-            for key,case in result[side]["cases"].items():
-                for p in case["trials"]:
-                    writer.writerow([side,*key.split("_"),p["margin"],p["dataPs"],p["delay"],
-                                     "PASS" if p["passed"] else "FAIL",p["reason"],case["nominal"],
-                                     case["maximum"],case["status"],case["fail"],case["safe"],
-                                     cfg["corner"],cfg["vdd"],cfg["temp"],t["load"],t["rise"],
-                                     cfg["limit"],cfg["step"],side+"/"+p["file"]])
+            if side in result:
+                writer.writerows(trial_rows(side,result[side]["cases"],cfg,t))
     with zipfile.ZipFile(work/"timing.zip","w",zipfile.ZIP_DEFLATED) as z:
         for name in ("timing.csv","schematic.spice","post.spice"):
             if (work/name).is_file():
