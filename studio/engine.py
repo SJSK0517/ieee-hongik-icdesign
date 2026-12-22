@@ -7,6 +7,7 @@ from lvs_debug import read_debug
 import pcell
 from hierarchy import pin_role
 import sequential
+import sweep
 import os
 import re
 import subprocess
@@ -422,11 +423,14 @@ quit
         return {"signals":signals, "tran":tran, "check":sequential.analyze(tran,t)}
     return {"signals":signals,"tran":tran,"dc":series("dc",1),"tphl":delay("tphl"),"tplh":delay("tplh")}
 
-def simulate_post(work,c,pre):
+def post_deck(work,output):
     path=work/"post.spice"
     require(path.is_file(),"레이아웃 추출 실패. magic.log를 확인하세요.")
     net=path.read_text()
-    caps=capacitance(net,pre["signals"]["probe"])
+    return net,capacitance(net,output)
+
+def simulate_post(work,c,pre):
+    net,caps=post_deck(work,pre["signals"]["probe"])
     return {**simulate(work,c,net,post=True),"parasitics":caps}
 
 def catalog(folder):
@@ -442,8 +446,16 @@ def catalog(folder):
                 continue
     return cells
 
-def run(work,c,mode,name="design",library=None):
+def run(work,c,mode,name="design",library=None,*,corners=None,progress=None):
     validate(c)
+    sweeping=mode in ("sweep","sweep_post")
+    if sweeping:
+        if corners is None:
+            corners=list(CORNERS)
+        require(isinstance(corners,list) and 1<=len(corners)<=len(CORNERS) and
+                all(k in CORNERS for k in corners) and len(corners)==len(set(corners)),
+                "중복 없이 비교할 공정 코너를 선택하세요.")
+        corners=[key for key in CORNERS if key in corners]
     if library is None and (c.get("instances") or c.get("placements")):
         library=catalog(BASE/"cells")
     children=hierarchy.resolve(name,c,library or {})
@@ -452,8 +464,8 @@ def run(work,c,mode,name="design",library=None):
         validate(child)
     sch,children=pcell.expand(c,children,False)
     mask,masks=pcell.expand(c,masks,True)
-    require(mode in ("sim","drc","lvs","post","all"),"실행 모드 오류")
-    paired=mode in ("post","all")
+    require(sweeping or mode in ("sim","drc","lvs","post","all"),"실행 모드 오류")
+    paired=mode in ("post","all","sweep_post")
     results={}
     def attempt(stage,fn):
         try:
@@ -462,7 +474,7 @@ def run(work,c,mode,name="design",library=None):
             results[stage]={"error":str(e)}
     if mode!="drc":
         net=attempt("net",lambda:netlist(work,sch,name,children))
-    if mode!="sim":
+    if mode not in ("sim","sweep"):
         drc=attempt("drc",lambda:extract(work,mask,masks,post=paired))
         if drc is not None:
             results["drc"]=drc
@@ -480,6 +492,21 @@ def run(work,c,mode,name="design",library=None):
         value=attempt("lvs",lvs)
         if value:
             results["lvs"]=value
+    if sweeping:
+        if not net or (paired and not results["lvs"].get("match")):
+            (work/"post.spice").unlink(missing_ok=True)
+            results["sweep"]={"skipped":"넷리스트와 LVS 결과를 확인하세요."}
+        else:
+            def compare_corners():
+                physical=None
+                if paired:
+                    output=next((p[0] for p in c["pins"] if pin_role(p,c["test"])=="probe"),"")
+                    physical,_=post_deck(work,output)
+                return sweep.run(work,c,corners,net,physical,simulate,progress)
+            value=attempt("sweep",compare_corners)
+            if value:
+                results["sweep"]=value
+        return results
     if mode=="sim" or paired:
         if net:
             s=attempt("sim",lambda:simulate(work,c,net))

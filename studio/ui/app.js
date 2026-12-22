@@ -5,8 +5,9 @@ import {mosKey,mosParams,totalWidth,validParams,mosInputs,mosPreview,partner} fr
 import {LayerFilter,frameLayer,matrices,retuneMOS,bounds,canUse,unplaced,atCorner,portsOf,nextRotation,reorient,measure} from './physical.js';
 import {kinds,sides,mosCount,nets} from './symbols.js';
 import {cellUsers,cellNameError,suggestCellName,cellDraft,instanceName,instancePins,canPlace,roles,roleOf,assignRole,newName,defaultRole,rename,checkName,clipboard,removeItems,offsetRect,splitWires} from './edit.js';
-import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge,focusLvs,focusDelay} from './canvas.js';
+import {setup,draw,fit,reset,zoom,colors,waveReset,focusBox,focusEdge,focusLvs,focusDelay,clearArrivals} from './canvas.js';
 import {traces,timingRows} from './wave.js';
+import {cornerColors,sourceName,sweepView,cornerTracks,failed,cornerMetrics,cornerLegend,cornerTable,cornerSummary} from './corners.js';
 import {browserFor,markColors,toggleMarks} from './probe.js';
 import {lvsDebug} from './lvs.js';
 import {generateLayout} from './generate.js';
@@ -30,7 +31,7 @@ const hints={path:'클릭 후 PgUp/PgDn 층 전환 · 자동 Via · Space 꺾기
  wire:'시작점과 끝점 클릭 · Space 꺾기 · Esc 종료',rect:'드래그로 사각형 그리기 · 0.01 µm 단위',pin:'원하는 위치를 클릭해 핀 추가',
  label:'선택한 레이어 위를 클릭해 포트 추가',wave:'휠 확대 · 클릭 기준선 고정 · 더블클릭 초기화'};
 const s={filters:new LayerFilter(Object.keys(colors)),route:new PathDraft(),via:{type:'via1',rows:1,cols:1},
- probing:false,marks:[],tab:'nets',waveSource:'both',
+ probing:false,marks:[],tab:'nets',waveSource:'both',sweepView:null,
  widths:{...defaultWidths},levels:16,orient:'R0',source:'',stack:[],view:'sch',tool:'select',mode:'tran',layer:'metal1',port:'IN',busy:false,history:[],future:[],selection:[],get sel(){return this.selection.length===1?this.selection[0]:null},
  set sel(value){
   const list=Array.isArray(value)?value:value?[value]:[];
@@ -65,6 +66,7 @@ function apply(data,changed=false){
  // Old geometry can still be referenced by undo, redo and the clipboard.
  for(const [k,v] of Object.entries(s.layouts||{}))if(k.startsWith('_'))data.layouts[k]??=v;
  Object.assign(s,data);s.previewSymbol=null;s.symbolKey=null;s.saved=JSON.stringify(s.cell);
+ if(changed||!s.results.sweep?.keys)s.sweepView=null;
  if(changed){
   clearTimeout(notice);$('toast').hidden=true;
   s.waveSource='both';
@@ -90,6 +92,7 @@ function openCell(name,initialView,stack=[]){
  wait(async()=>{
   apply(await api('open',{name,fallback:!s.cell}),true);s.stack=stack;
   if(initialView==='wave'&&s.results.sim?.tran)s.view='wave';
+  if(initialView==='corners'&&s.results.sweep?.keys)showSweep();
   if(['symbol','layout'].includes(initialView))s.view=initialView;
   if(initialView==='probe'){s.probing=true;s.view='layout';s.tool='mark'}
   $('inspector').scrollTop=0
@@ -115,7 +118,7 @@ function cellError(message=''){
 }
 async function startCell(mode,sourceOnly=false){
  if(mosPending)await mosPending;
- if(!s.cell||s.busy||cellDialog.open)return;
+ if(!s.cell||s.busy||cellDialog.open||sweepDialog.open)return;
  if($('mosError')?.textContent&&s.sel){toast('MOS 치수를 확인하거나 Esc로 선택을 해제하세요.');return}
  const users=cellUsers(s.name,s.symbols,s.layouts);
  const used=users.length?'상위 셀 '+users.join(', '):'';
@@ -554,6 +557,100 @@ function childrenPanel(){
  return block('하위 회로',s.cell.instances.map((a,i)=>'<button class="hier-row" data-down="'+i+'"><b>'+a.name+'</b><span>'+a.cell+(basicMOS(a.cell)?' · 속성':' ↘')+'</span></button>').join('')+
   note('더블클릭으로 MOS 속성을 편집하거나 하위 회로를 엽니다.'))
 }
+const sweepDialog=$('sweepDialog'),sweepForm=$('sweepForm');
+const inSweep=()=>s.view==='wave'&&s.sweepView&&results().sweep?.keys;
+const conditions=t=>t.vdd+' V · '+t.load+' fF · 입력 전이 '+t.rise+' ps · 27 °C';
+function configureSweep(){
+ const prev=results().sweep;
+ $('sweepConditions').textContent=s.name+' · '+conditions(s.cell.test);
+ sweepForm.elements.scope.value=prev?.post?'sweep_post':'sweep';
+ $('lastSweep').hidden=!prev?.keys;
+ $('cornerChoices').innerHTML=Object.entries(cornerColors).map(([key,color])=>
+  '<label style="--color:'+color+'"><input type="checkbox" name="model" value="'+key+'" '+
+  (!prev?.keys||prev.keys.includes(key)?'checked':'')+'>'+key.toUpperCase()+'</label>').join('');
+ countSweeps();sweepDialog.showModal()
+}
+function countSweeps(){
+ const n=new FormData(sweepForm).getAll('model').length,paired=sweepForm.elements.scope.value==='sweep_post';
+ $('submitSweep').disabled=!n;
+ $('sweepCount').textContent=n?n+'개 코너 · 총 '+n*(paired?2:1)+'회 해석'+
+  (paired?' · LVS 일치 후 기생 C 반영':'')+(dirty()?' · 변경 내용 저장 후 실행':''):'코너를 한 개 이상 선택하세요.'
+}
+sweepForm.onchange=countSweeps;
+$('cancelSweep').onclick=()=>sweepDialog.close();
+$('lastSweep').onclick=()=>{sweepDialog.close();showSweep()};
+sweepForm.onsubmit=e=>{
+ e.preventDefault();
+ const fields=new FormData(sweepForm),mode=fields.get('scope'),corners=fields.getAll('model');
+ if(!corners.length||s.busy)return;
+ sweepDialog.close();
+ wait(async()=>{
+  await save();
+  const {name,revision}=s;
+  let active=true,timer;
+  async function poll(){
+   try{
+    const p=await (await fetch('/sweep-progress',{cache:'no-store'})).json();
+    if(active&&p.name===name&&p.revision===revision)
+     $('progress').textContent=p.corner.toUpperCase()+' · '+sourceName[p.source]+' 해석 중　'+(p.done+1)+' / '+p.total
+   }catch{} // A missed progress update does not interrupt the actual run.
+   if(active)timer=setTimeout(poll,500)
+  }
+  timer=setTimeout(poll,350);
+  try{apply(await api('run',{name,revision,mode,corners}))}
+  finally{active=false;clearTimeout(timer)}
+  const r=s.results;
+  if(r.net?.error){showReport('xschem.log');toast(r.net.error)}
+  else if(mode==='sweep_post'&&!r.lvs?.match)openLvs();
+  else if(!r.sweep?.keys)toast(r.sweep?.error||r.sweep?.skipped||'코너 해석 결과를 확인하세요.');
+  else showSweep()
+ },mode==='sweep_post'?'코너 비교 · 레이아웃 추출 및 LVS 중':'코너 비교 · 넷리스트 준비 중')
+};
+function showSweep(){
+ const sweep=results().sweep;
+ if(!sweep?.keys)return;
+ s.sweepView=sweepView(sweep);s.mode='tran';waveReset();view('wave');
+ focusDelay(cornerMetrics(sweep,s.sweepView,s.cell.test.vdd)[0].row)
+}
+function updateSweep(d){
+ const state=s.sweepView,sweep=results().sweep;
+ if(d.track){
+  if(state.hidden.has(d.track))state.hidden.delete(d.track);
+  else{
+   if(cornerTracks(sweep,state).length===1){toast('한 개 이상의 코너를 표시해야 합니다.');return}
+   state.hidden.add(d.track)
+  }
+  clearArrivals();render();return
+ }
+ if(d.side){
+  if(state.side===d.side)return;
+  state.side=d.side;
+  if(!cornerTracks(sweep,state).length)state.hidden.clear()
+ }else{state.metric=Number(d.spread);s.mode='tran'}
+ waveReset();render();
+ if(s.mode==='tran')focusDelay(cornerMetrics(sweep,state,s.cell.test.vdd)[state.metric].row)
+}
+function sweepPanel(sweep){
+ const state=s.sweepView,side=state.side,metrics=cornerMetrics(sweep,state,s.cell.test.vdd);
+ const timed=metrics[0].unit==='ps',seq=cornerTracks(sweep,state)[0]?.sim.check;
+ const issues=sweep.keys.filter(k=>failed(sweep[side][k])).map(k=>
+  note(k.toUpperCase()+' · '+(sweep[side][k].error||'동작 검증 실패')+' · 집계 제외')).join('');
+ const caption=sweep.bench==='dff'?'CLK → Q · 첫 상승 / 하강':timed?'입출력 50% VDD 기준':'기대값별 샘플 전압';
+ const download=ext=>'<a download href="/download/'+s.name+'/corners.'+ext+'">'+ext.toUpperCase()+' ↓</a>';
+ const otherSide=side==='post'?'pre':'post',other=sweep[otherSide];
+ const failures=other?sweep.keys.filter(k=>failed(other[k])).length:0;
+ return block('공정 코너 비교 <small>'+sourceName[side]+'</small>',
+  note(caption+' ('+metrics[0].unit+')')+cornerTable(sweep,state,metrics)+issues+
+  (failures?note(sourceName[otherSide]+'에서 '+failures+'개 코너 실패'):'')+
+  note(timed?'지연 차이를 눌러 전이 구간 확대':'표시한 코너의 전압 차이')+
+  (seq&&!timed?'<div class="edge-choices">'+seq.edges.map((t,i)=>'<button data-edge="'+t+'">↑ '+(i+1)+'</button>').join('')+'</div>':''))+
+  '<div id="sample" class="wave-sample"></div>'+
+  block('해석 조건',note(conditions(s.cell.test))+
+   (side==='post'?note('LVS 일치 · 기생 C 포함 · 배선 R 제외'):'')+
+   '<div class="corner-files">'+download('csv')+download('zip')+'</div>'+
+   '<button class="full" data-sweep="config">설정 · 다시 실행</button>'+
+   '<button class="full" data-sweep="single">단일 코너 보기</button>')
+}
 function run(mode){
  const paired=mode==='post'||mode==='all';
  wait(async()=>{
@@ -562,6 +659,7 @@ function run(mode){
   apply(data);waveReset();
   const r=s.results;
   if(paired||mode==='sim'){
+   s.sweepView=null;
    s.waveSource=paired&&r.post?.tran?'both':'pre';
    s.mode='tran'
   }
@@ -723,6 +821,10 @@ function library(){
  $('actions').innerHTML=Object.keys(titles).map(k=>{
   const [status,cls]=badge(k);return '<button title="'+titles[k]+' 실행" data-run="'+k+'"><span>'+titles[k]+'<small>'+engines[k]+'</small></span><b class="badge '+cls+'">'+status+'</b></button>'
  }).join('');
+ const sweep=results().sweep;
+ const errors=sweep?.keys?.some(k=>failed(sweep.pre[k])||sweep.post&&failed(sweep.post[k]));
+ $('actions').insertAdjacentHTML('beforeend','<button id="cornerSweep" data-sweep="config" aria-haspopup="dialog"><span>공정 코너 비교<small>Corner Sweep</small></span>'+
+  (sweep?.keys?'<b class="badge '+(errors?'bad':'good')+'">'+(errors?'확인':sweep.keys.length+'개')+'</b>':'<b class="badge">＋</b>')+'</button>');
  $('files').innerHTML=!s.files.length||dirty()?'<p class="detail">실행 후 파일이 표시됩니다.</p>':s.files.map(f=>{
   const a='<a href="/download/'+s.name+'/'+f+'" title="'+f+' 다운로드" download>↓</a>';
   return '<div class="entry">'+(/\.(raw|gds|zip)$/.test(f)?'<a style="width:100%;justify-content:start;font:12px var(--mono)" href="/download/'+s.name+'/'+f+'">'+f+'</a>':'<button data-log="'+f+'" class="'+(s.view==='report'&&s.log===f?'on':'')+'">'+f+'</button>')+a+'</div>'
@@ -813,21 +915,28 @@ function toolbar(){
    '<button data-view="sch">회로도 ↗</button>';
   $('hint').textContent='오른쪽에서 모양과 핀 위치 편집 · 위쪽 저장 버튼으로 적용'
  }else if(wave){
-  const {post}=results();
-  if(s.cell.test.bench && s.cell.test.bench!=='dc'){
+  const {post,sweep}=results(),timed=s.cell.test.bench&&s.cell.test.bench!=='dc';
+  if(timed){
    s.mode='tran';
    t=btn('tran','과도 해석',true)+'<b>'+benches[s.cell.test.bench]+' · 21.5 ns</b>'
   }else t=btn('tran','과도 해석',s.mode==='tran')+btn('dc','DC 스윕',s.mode==='dc');
-  if(post?.tran){
-   t+='<span class="separator"></span><div id="waveSource" role="group" aria-label="파형 비교">'+
-    [['pre','회로도'],['both','겹쳐 보기'],['post','레이아웃']].map(([key,name])=>
-     '<button data-source-view="'+key+'" aria-pressed="'+(s.waveSource===key)+'">'+name+'</button>').join('')+'</div>'
-  }
-  t+='<div class="space"></div>';
-  if(!s.cell.test.bench||s.cell.test.bench==='dc')t+='<b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>';
+  const pulse=timed?'':'<b style="color:#57d9c0">━ '+esc(signalName('pulse'))+'</b>';
   const name=esc(signalName('probe'));
-  if(!post?.tran||s.waveSource!=='post')t+='<b style="color:#ffbd68">━ '+name+(post?.tran?' · 회로도':'')+'</b>';
-  if(post?.tran&&s.waveSource!=='pre')t+='<b style="color:#ff8fcb">┅ '+name+' · 레이아웃</b>';
+  if(inSweep()){
+   t+=cornerLegend(sweep,s.sweepView)+'<div class="space"></div>'+pulse;
+   if(!timed)t+='<b>'+name+' · 코너별</b>';
+   $('hint').textContent='코너 클릭으로 표시 전환 · 휠 확대 · 클릭 기준선 고정'
+  }else{
+   if(sweep?.keys)t+='<button data-sweep="show">코너 비교 ↗</button>';
+   if(post?.tran){
+    t+='<span class="separator"></span><div id="waveSource" role="group" aria-label="파형 비교">'+
+     [['pre','회로도'],['both','겹쳐 보기'],['post','레이아웃']].map(([key,label])=>
+      '<button data-source-view="'+key+'" aria-pressed="'+(s.waveSource===key)+'">'+label+'</button>').join('')+'</div>'
+   }
+   t+='<div class="space"></div>'+pulse;
+   if(!post?.tran||s.waveSource!=='post')t+='<b style="color:#ffbd68">━ '+name+(post?.tran?' · 회로도':'')+'</b>';
+   if(post?.tran&&s.waveSource!=='pre')t+='<b style="color:#ff8fcb">┅ '+name+' · 레이아웃</b>'
+  }
   t+='<button data-zoom="fit">전체 구간</button>'
  }else{
   const list=layout?{select:'선택',pan:'이동',ruler:'Ruler K',path:'Path P',via:'Via O',instance:'인스턴스 I',rect:'사각형',label:'포트'}:{select:'선택',pan:'이동',instance:'인스턴스 I',wire:'배선 W',pmos:'PMOS',nmos:'NMOS',pin:'핀'};
@@ -1233,6 +1342,10 @@ function inspector(){
  $('connections').hidden=!browsing;$('inspector').hidden=browsing;
  if(browsing){$('inspector').replaceChildren();connectionRows();return}
  let h='',c=s.cell,r=results(),t=c.test;
+ if(inSweep()){
+  $('inspector').innerHTML=sweepPanel(r.sweep);
+  return
+ }
  if(s.view==='symbol')h+=symbolPanel();
  if(s.view==='sch')h+=s.tool==='instance'?instancePanel():block('회로 속성',properties())+(!s.selection.length?childrenPanel():'');
  if(['sch','wave'].includes(s.view)&&s.tool!=='instance'){
@@ -1274,6 +1387,10 @@ function inspector(){
 const delay=v=>v==null?'—':v+' ps';
 function summary(){
  const r=results();
+ if(inSweep()){
+  $('summary').innerHTML=cornerSummary(r.sweep,s.sweepView,cornerMetrics(r.sweep,s.sweepView,s.cell.test.vdd));
+  return
+ }
  $('summary').innerHTML=Object.keys(titles).map(k=>{
   const [v,cls]=badge(k);
   const seq=r[k]?.check;
@@ -1285,13 +1402,17 @@ function summary(){
 }
 function render(){
  if(!s.cell)return;
- const hash='#'+s.name+(s.probing?'/probe':['symbol','wave','layout'].includes(s.view)?'/'+s.view:'');
+ const hash='#'+s.name+(s.probing?'/probe':inSweep()?'/corners':['symbol','wave','layout'].includes(s.view)?'/'+s.view:'');
  if(location.hash!==hash)history.replaceState(null,'',hash);
  updateSymbol();library();toolbar();inspector();layerPanel();summary();showMarks();draw()
 }
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el||s.busy)return;
  const d=el.dataset;
+ if(d.sweep==='config'){configureSweep();return}
+ if(d.sweep==='show'){showSweep();return}
+ if(d.sweep==='single'){s.sweepView=null;s.mode='tran';waveReset();view('wave');return}
+ if(inSweep()&&(d.side||d.track||d.spread!==undefined)){updateSweep(d);return}
  if(el.id==='showMOS'){await mosPending;if(el.isConnected)showMOS();return}
  if(d.contact){
   await mosPending;if(!el.isConnected||s.busy||$('mosError')?.textContent)return;
@@ -1350,7 +1471,7 @@ document.addEventListener('click',async e=>{
  if(d.sourceView){s.waveSource=d.sourceView;render()}
  if(d.delay!==undefined){
   const r=results(),row=timingRows(r.sim,r.post,s.cell.test.vdd)[Number(d.delay)];
-  s.mode='tran';s.waveSource='both';waveReset();
+  s.sweepView=null;s.mode='tran';s.waveSource='both';waveReset();
   if(s.view!=='wave')view('wave');else render();
   focusDelay(row)
  }
@@ -1359,6 +1480,7 @@ document.addEventListener('click',async e=>{
  if(d.result==='sim'||d.result==='post'){
   if(d.result==='post'&&results().post?.skipped&&!results().lvs?.match)openLvs();
   else{
+   if(s.sweepView){s.sweepView=null;s.mode='tran';waveReset()}
    s.waveSource=d.result==='post'?'both':'pre';view('wave');
    if(d.result==='post'&&!results().post)toast('실행 및 검증에서 Post-layout을 누르세요.')
   }
@@ -1449,7 +1571,7 @@ document.addEventListener('change',e=>{
  }
 });
 document.addEventListener('keydown',e=>{
- if(cellDialog.open){
+ if(cellDialog.open||sweepDialog.open){
   if((e.ctrlKey||e.metaKey)&&e.code==='KeyS')e.preventDefault();
   return
  }
@@ -1519,7 +1641,7 @@ document.addEventListener('keydown',e=>{
 });
 setup(s,{mark,change,allowDrawing,routeStatus,finishPath,placeVia,addRuler,readRuler,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
 function fromLink(){
- const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|symbol|layout|probe))?$/);
+ const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|corners|symbol|layout|probe))?$/);
  openCell(entry?.[1]||'inv',entry?.[2])
 }
 window.addEventListener('hashchange',fromLink);

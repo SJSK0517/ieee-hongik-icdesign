@@ -28,10 +28,12 @@ PORT=int(os.environ.get("LAB_PORT","8766"))
 HOST=f"127.0.0.1:{PORT}"
 URL=f"http://{HOST}"
 LOCK=threading.Lock()
+SWEEP_PROGRESS={}
+SWEEP_FILES={"corners.csv","corners.zip"}
 POST_FILES={"post.spice","post.test.cir","post.tran.raw","post.dc.dat","post.tran.dat","post.ngspice.log"}
 EXPORTS={"magic.zip","design.sym","xschem.zip","design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
          "test.cir","tran.raw","dc.dat","tran.dat","xschem.log","ngspice.log",
-         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}|POST_FILES
+         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}|POST_FILES|SWEEP_FILES
 NAME=hierarchy.CELL_NAME
 
 def initialize():
@@ -56,7 +58,7 @@ def encode(data):
     return json.dumps(data,ensure_ascii=False,allow_nan=False).encode()
 
 def store(path,data):
-    raw=json.dumps(data,indent=2,ensure_ascii=False,allow_nan=False)+"\n"
+    raw=json.dumps(data,indent=None if "results" in data else 2,ensure_ascii=False,allow_nan=False)+"\n"
     tmp=path.with_suffix(".json.tmp")
     tmp.write_text(raw)
     tmp.replace(path)
@@ -284,7 +286,18 @@ def process(action,body):
         engine.require(rev==body["revision"],"파일이 변경되었습니다. 셀을 다시 여세요.")
         with tempfile.TemporaryDirectory(prefix="hongik_ic_") as temp:
             work=Path(temp)
-            current=engine.run(work,cell,body["mode"],name,library)
+            if body["mode"] in ("sweep","sweep_post"):
+                global SWEEP_PROGRESS
+                def progress(key,source,done,total):
+                    global SWEEP_PROGRESS
+                    SWEEP_PROGRESS=dict(name=name,revision=rev,corner=key,source=source,done=done,total=total)
+                try:
+                    current=engine.run(work,cell,body["mode"],name,library,
+                                       corners=body.get("corners"),progress=progress)
+                finally:
+                    SWEEP_PROGRESS={}
+            else:
+                current=engine.run(work,cell,body["mode"],name,library)
             folder.mkdir(parents=True,exist_ok=True)
             if not result:
                 for file in EXPORTS:
@@ -296,6 +309,11 @@ def process(action,body):
                     ("lvs" in current and not current["lvs"].get("match"))):
                 result.pop("post",None)
                 for file in POST_FILES:
+                    (folder/file).unlink(missing_ok=True)
+            if ("sweep" in current or "net" in current or
+                    ("lvs" in current and not current["lvs"].get("match") and "post" in result.get("sweep",{}))):
+                result.pop("sweep",None)
+                for file in SWEEP_FILES:
                     (folder/file).unlink(missing_ok=True)
             if "net" not in current and body["mode"]!="drc":
                 result.pop("net",None)
@@ -333,8 +351,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(archive,"application/zip",file="hongik-cells.zip")
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
+        if self.path=="/sweep-progress":
+            # The simulation owns LOCK. Publish a complete read-only snapshot.
+            return self.reply(encode(SWEEP_PROGRESS))
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/generate.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/corners.js","/generate.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:

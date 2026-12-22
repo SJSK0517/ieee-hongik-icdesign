@@ -43,6 +43,13 @@ def run(name):
             top=next(r for r in lvs["debug"] if r["cells"]==["design","design"])
             assert any(set(b)=={"XSLAVE/D","XMASTER/Q"} for a,b in top["badNets"]),top
             print(name,"LVS Debug detected disconnected latch pins")
+    if name=="finger_inv":
+        with tempfile.TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            r=engine.run(work,lib[name],"sweep",name,lib,corners=["ff","ss"])
+            runs=r["sweep"]["pre"]
+            assert runs["ss"]["tphl"]>runs["ff"]["tphl"] and (work/"corners.zip").is_file()
+            print(name,"corner sweep SS and FF OK")
 
 
 if __name__=="__main__":

@@ -1,5 +1,6 @@
 import {mosLabel} from './mos.js';
 import {points,sampleAt,timingWindow,traces} from './wave.js';
+import {cornerTracks} from './corners.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
 import {spacingChecker} from './spacing.js';
 import {layoutNets} from './connectivity.js';
@@ -60,6 +61,7 @@ export function setup(state,actions){
 }
 export function reset(){lastClick=peerView=peerPan=null;views={};waveReset();s.drag=s.preview=s.start=null}
 export function waveReset(){wave={};plot=null}
+export function clearArrivals(){wave.arrival=null}
 function boxFit([x,y,u,v]){
  const k=clamp(Math.min((W-136)/Math.max(100,u-x),(H-110)/Math.max(100,v-y)),.03,8);
  z=views[s.view]={x:(x+u)/2,y:(y+v)/2,k,base:k}
@@ -763,7 +765,11 @@ export function focusEdge(time){
 export function focusDelay(row){
  if(!plot)return;
  const win=timingWindow(row,plot.max);
- if(win){wave=win;draw()}
+ if(win){
+  wave={...win,colors:row.colors};
+  if(row.single)clearArrivals();
+  draw()
+ }
 }
 const pink='#ff8fcb';
 function waveLine(data,col,tx,ty,color,source){
@@ -772,7 +778,8 @@ function waveLine(data,col,tx,ty,color,source){
  return '<polyline data-wave="'+source+'" points="'+coords+'" stroke="'+color+'" fill="none" stroke-linejoin="round" stroke-width="2.2"'+dash+'/>'
 }
 function arrivals(tx,ty){
- if(!wave.arrival||s.waveSource!=='both')return '';
+ if(!wave.arrival||!wave.colors&&s.waveSource!=='both')return '';
+ const [first,last]=wave.colors||[amber,pink];
  const [a,b]=wave.arrival.map(tx),y=ty(s.cell.test.vdd/2);
  const delta=(wave.arrival[1]-wave.arrival[0])*1000;
  const label='Δ '+(delta>0?'+':'')+delta.toFixed(2)+' ps';
@@ -781,9 +788,9 @@ function arrivals(tx,ty){
   rect(cx-58,5,116,23,'#15273d','#6b8199','rx="5"')+text(cx,21,label,white,12,'middle'):'';
  if(!tag)return '';
  return '<g data-arrivals="">'+line(a,y,b,y,white,1.5,'stroke-dasharray="3 3"')+
-  dot(a,y,5,'#0c1420')+dot(b,y,5,'#0c1420')+dot(a,y,3.6,amber)+dot(b,y,3.6,pink)+tag+'</g>'
+  dot(a,y,5,'#0c1420')+dot(b,y,5,'#0c1420')+dot(a,y,3.6,first)+dot(b,y,3.6,last)+tag+'</g>'
 }
-function cursorValues(t,row,other,signals,postOnly){
+function cursorValues(t,row,signals,outputs){
  const unit=s.mode==='dc'?' V':' ns',sample=$('sample');
  const value=(name,v,cls='')=>'<div class="field '+cls+'">'+name+'<b>'+v.toFixed(4)+' V</b></div>';
  $('pos').textContent=t.toFixed(4)+unit;
@@ -793,15 +800,22 @@ function cursorValues(t,row,other,signals,postOnly){
  if(signals.clock)html+=value(signals.clock,row[3]);
  if(signals.clock_b)html+=value(signals.clock_b,row[4]);
  html+=value(signals.pulse,row[1]);
- html+=value(signals.probe+(postOnly?' · 레이아웃':' · 회로도'),row[2],postOnly?'post':'pre');
- if(other)html+=value(signals.probe+' · 레이아웃',other[2],'post')+value('ΔV',other[2]-row[2]);
+ for(const {key,color,v} of outputs){
+  const source=({pre:'회로도',post:'레이아웃'})[key];
+  const label=source||'<i class="sw" style="background:'+color+'"></i> '+key.toUpperCase();
+  html+=value(signals.probe+' · '+label,v,key)
+ }
+ if(outputs.length===2&&outputs[1].key==='post')html+=value('ΔV',outputs[1].v-outputs[0].v);
  sample.innerHTML=html
 }
-function lanes(sim,other,postOnly){
+function sampleOutputs(outputs,t){
+ return outputs.map(({key,sim,color})=>({key,color,v:sampleAt(sim[s.mode],t)[2]}))
+}
+function lanes(sim,outputs){
  const data=sim.tran,check=sim.check,max=data.at(-1)[0],v=s.cell.test.vdd;
  const channels=[[3,'clock','#b9a3ff']];
  if(sim.signals.clock_b)channels.push([4,'clock_b','#72b6ff']);
- channels.push([1,'pulse',teal],[2,'probe',postOnly?pink:amber]);
+ channels.push([1,'pulse',teal],[2,'probe',outputs.length>1?white:outputs[0].color]);
  wave.span??=max;wave.lo??=0;
  const left=W<600?48:72,w=W-left-19,top=42,h=(H-top-71)/channels.length;
  const hi=wave.lo+wave.span,tx=t=>left+w*(t-wave.lo)/wave.span;
@@ -829,7 +843,7 @@ function lanes(sim,other,postOnly){
   const a=Math.max(wave.lo,edge),z=Math.min(hi,edge+2);
   if(z>a)b+=rect(tx(a),top,tx(z)-tx(a),endY-top,'#9483fa','none','fill-opacity=".07"');
   if(edge<wave.lo||edge>hi)return;
-  const good=[check,other?.check].filter(Boolean).every(c=>c.stable[i]&&!c.unexpected.includes(i+1)&&c.samples.slice(3*i,3*i+3).every(p=>p.actual!==null&&p.actual===p.expected));
+  const good=outputs.map(t=>t.sim.check).every(c=>c.stable[i]&&!c.unexpected.includes(i+1)&&c.samples.slice(3*i,3*i+3).every(p=>p.actual!==null&&p.actual===p.expected));
   const color=good?'#bcadff':red;
   b+=line(tx(edge),top-9,tx(edge),endY,color,1.2,'stroke-dasharray="4 5"');
   const a0=check.samples[3*i];
@@ -837,37 +851,43 @@ function lanes(sim,other,postOnly){
   b+=text(tx(edge),top-17,tag,color,13,'middle')
  });
  b+='<g clip-path="url(#lanes)">';
-channels.forEach(([col,role,color],i)=>{
+ channels.forEach(([col,role,color],i)=>{
   const project=value=>ty(i,value);
-  b+=waveLine(data,col,tx,project,color,col===2?(postOnly?'post':'pre'):role);
-  if(col===2&&other)b+=waveLine(other.tran,2,tx,project,pink,'post')
+  if(col===2){
+   for(const t of outputs)b+=waveLine(t.sim.tran,2,tx,project,t.color,t.key)
+  }else b+=waveLine(data,col,tx,project,color,role)
  });
  b+='</g>';
- if(other)b+=arrivals(tx,value=>ty(channels.length-1,value));
+ b+=arrivals(tx,value=>ty(channels.length-1,value));
  for(const t of new Set([wave.mark,wave.cursor])){
   if(t==null||t<wave.lo||t>hi)continue;
-  const row=sampleAt(data,t),post=other&&sampleAt(other.tran,t),px=tx(t);
+  const row=sampleAt(data,t),samples=sampleOutputs(outputs,t),px=tx(t);
   b+=line(px,top,px,endY,white,1,'stroke-dasharray="3 3"');
-  channels.forEach(([col,role,color],i)=>{b+=dot(px,ty(i,row[col]),3.6,color)});
-  if(post)b+=dot(px,ty(channels.length-1,post[2]),3.6,pink);
-  cursorValues(t,row,post,sim.signals,postOnly)
+  channels.forEach(([col,role,color],i)=>{if(col!==2)b+=dot(px,ty(i,row[col]),3.6,color)});
+  for(const sample of samples)b+=dot(px,ty(channels.length-1,sample.v),3.6,sample.color);
+  cursorValues(t,row,sim.signals,samples)
  }
  return b
 }
 function wavePlot(){
- const {main:sim,other,postOnly}=traces(ui.results(),s.waveSource);
+ const r=ui.results(),{main,other,postOnly}=traces(r,s.waveSource);
+ const comparing=s.sweepView&&r.sweep?.keys;
+ const outputs=comparing?cornerTracks(r.sweep,s.sweepView):
+  [{key:postOnly?'post':'pre',color:postOnly?pink:amber,sim:main}];
+ if(!comparing&&other)outputs.push({key:'post',color:pink,sim:other});
+ const sim=outputs[0]?.sim;
  if($('sample'))$('sample').replaceChildren();
- if(sim?.check)return lanes(sim,other,postOnly);
- const data=sim?.[s.mode],overlay=other?.[s.mode];
+ if(sim?.check)return lanes(sim,outputs);
+ const data=sim?.[s.mode];
  if(!data){
   plot=null;$('scale').textContent='—';
-  return text(W/2,H/2,'시뮬레이션을 실행하면 파형이 표시됩니다.','#b0c5dc',14,'middle')
+  return text(W/2,H/2,comparing?'표시할 파형이 없습니다. 코너별 결과를 확인하세요.':'시뮬레이션을 실행하면 파형이 표시됩니다.','#b0c5dc',14,'middle')
  }
  const max=data.at(-1)[0],v=s.cell.test.vdd;
  wave.span??=max;wave.lo??=0;
  const x=60,y=32,w=W-92,h=H-105,hi=wave.lo+wave.span;
  let low=-.08,high=v+.08;
- for(const rows of [data,overlay])if(rows)for(const row of rows){low=Math.min(low,row[2]);high=Math.max(high,row[2])}
+ for(const t of outputs)for(const row of t.sim[s.mode]){low=Math.min(low,row[2]);high=Math.max(high,row[2])}
  const tx=t=>x+w*(t-wave.lo)/wave.span,ty=a=>y+h*(high-a)/(high-low),label=s.mode==='dc'?sim.signals.pulse+' (V)':'Time (ns)';
  plot={x,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
  let b='<defs><clipPath id="frame">'+rect(x,y,w,h,'white')+'</clipPath></defs>'+text(16,20,'V','#acc4df')+text(x+w/2,H-21,label,'#acc4df',13,'middle');
@@ -879,16 +899,16 @@ function wavePlot(){
   const t=wave.lo+wave.span*i/n;b+=line(tx(t),y,tx(t),y+h,'#314051',1)+text(tx(t),y+h+21,t.toFixed(wave.span<.3?3:2),'#acc4df',12,'middle')
  }
  b+='<g clip-path="url(#frame)">';
- b+=waveLine(data,1,tx,ty,teal,'pulse')+waveLine(data,2,tx,ty,postOnly?pink:amber,postOnly?'post':'pre');
- if(overlay)b+=waveLine(overlay,2,tx,ty,pink,'post');
+ b+=waveLine(data,1,tx,ty,teal,'pulse');
+ for(const t of outputs)b+=waveLine(t.sim[s.mode],2,tx,ty,t.color,t.key);
  b+='</g>';
- if(overlay)b+=arrivals(tx,ty);
+ b+=arrivals(tx,ty);
  for(const t of new Set([wave.mark,wave.cursor])){
   if(t==null||t<wave.lo||t>hi)continue;
-  const row=sampleAt(data,t),post=overlay&&sampleAt(overlay,t),px=tx(t);
-  b+=line(px,y,px,y+h,white,1,'stroke-dasharray="4 4"')+dot(px,ty(row[1]),4,teal)+dot(px,ty(row[2]),4,postOnly?pink:amber);
-  if(post)b+=dot(px,ty(post[2]),4,pink);
-  cursorValues(t,row,post,sim.signals,postOnly)
+  const row=sampleAt(data,t),samples=sampleOutputs(outputs,t),px=tx(t);
+  b+=line(px,y,px,y+h,white,1,'stroke-dasharray="4 4"')+dot(px,ty(row[1]),4,teal);
+  for(const sample of samples)b+=dot(px,ty(sample.v),4,sample.color);
+  cursorValues(t,row,sim.signals,samples)
  }
  return b
 }

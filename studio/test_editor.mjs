@@ -14,6 +14,7 @@ import {layoutNets} from './ui/connectivity.js';
 import {connections,browserFor,probeAt,toggleMarks} from './ui/probe.js';
 import {lvsDebug} from './ui/lvs.js';
 import {points,sampleAt,timingRows,timingWindow,traces} from './ui/wave.js';
+import {cornerMetrics,cornerTracks,sweepView,cornerColors} from './ui/corners.js';
 import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -60,6 +61,47 @@ test('DFF delay zoom follows the first valid change after initialization on each
   b.check.passed=false;
   assert.ok(timingRows(a,b,1.8).every(r=>r.delta===null));
   assert.deepEqual(timingRows({tran:[],check:{bench:'tg'}},b,1.8),[])
+});
+test('corner comparison uses independent extrema per direction and visible set',()=>{
+  const tran=[[0,0,1],[1,1,0],[2,0,1]];
+  const run=(tphl,tplh)=>({tran,tphl,tplh,values:[tphl,tplh],status:'DONE'});
+  const pre={tt:run(20,25),ss:run(30,41),fs:run(32,19)};
+  const sweep={bench:'dc',keys:Object.keys(pre),pre,post:{...pre,fs:run(27,40)}};
+  const view=sweepView(sweep);
+  assert.equal(view.side,'post');
+  assert.equal(cornerMetrics(sweep,view,1)[0].worst.key,'ss');
+  view.side='pre';
+  const [fall,rise]=cornerMetrics(sweep,view,1);
+  assert.deepEqual([fall.worst.key,rise.worst.key,fall.row.delta,rise.row.delta],['fs','ss',12,22]);
+  assert.deepEqual(rise.row.colors,[cornerColors.fs,cornerColors.ss]);
+  assert.equal(rise.row.time,1.5);
+  view.hidden.add('fs');
+  assert.deepEqual(cornerTracks(sweep,view).map(t=>t.key),['tt','ss']);
+  assert.equal(cornerMetrics(sweep,view,1)[0].row.delta,10);
+  assert.deepEqual(sweep.keys,['tt','ss','fs'])
+});
+test('failed checks are visible but never rank, missing delays stay blank',()=>{
+  const pre={tt:{status:'ERROR',error:'missing'},ss:{status:'FAIL',tran:[[0]],values:[1,2]},
+    ff:{status:'DONE',tran:[[0]],values:[null,null]}};
+  const sweep={keys:Object.keys(pre),bench:'dc',pre},view=sweepView(sweep);
+  assert.deepEqual(cornerTracks(sweep,view).map(t=>t.key),['ss','ff']);
+  for(const m of cornerMetrics(sweep,view,1.8)){
+    assert.equal(m.worst,undefined);
+    assert.equal(m.format(m.span),'—');
+    assert.equal(m.row,null)
+  }
+});
+test('pass gates and latches compare minimum high and maximum low in volts',()=>{
+  const pre={tt:{status:'PASS',tran:[[0]],values:[1.78,.08]},
+    ss:{status:'PASS',tran:[[0]],values:[1.7,.03]}};
+  for(const bench of ['tg','d_latch']){
+    const sweep={keys:Object.keys(pre),bench,pre},view=sweepView(sweep);
+    const [high,low]=cornerMetrics(sweep,view,1.8);
+    assert.deepEqual([high.worst.key,low.worst.key],['ss','tt']);
+    assert.deepEqual([high.unit,high.format(high.span),low.row],['V','0.0800',null]);
+    view.hidden.add('ss');
+    assert.equal(cornerMetrics(sweep,view,1.8)[1].span,null)
+  }
 });
 test('pin rename follows both views and preserves the legacy role',()=>{
   const c=cell();
