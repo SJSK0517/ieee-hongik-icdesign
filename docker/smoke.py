@@ -46,10 +46,15 @@ def run(name):
     if name=="finger_inv":
         with tempfile.TemporaryDirectory() as tmp:
             work=Path(tmp)
-            r=engine.run(work,lib[name],"sweep",name,lib,corners=["ff","ss"])
+            r=engine.run(work,lib[name],"sweep",name,lib,corners=["ff","ss"],
+                         voltages=[1.62,1.98],temperatures=[-40,125])
             runs=r["sweep"]["pre"]
-            assert runs["ss"]["tphl"]>runs["ff"]["tphl"] and (work/"corners.zip").is_file()
-            print(name,"corner sweep SS and FF OK")
+            assert len(runs)==8 and all(x["status"]=="DONE" for x in runs.values())
+            assert runs["ss_v0_t0"]["tphl"]>runs["ff_v0_t0"]["tphl"]
+            assert runs["ss_v0_t0"]["tphl"]!=runs["ss_v0_t1"]["tphl"]
+            assert runs["ss_v0_t0"]["tphl"]!=runs["ss_v1_t0"]["tphl"]
+            assert (work/"corners.zip").is_file()
+            print(name,"PVT sweep 2 x 2 x 2 OK")
 
 
 if __name__=="__main__":

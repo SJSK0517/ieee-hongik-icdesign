@@ -1,7 +1,36 @@
-"""Run the selected SKY130 model sections against one prepared design."""
+"""Run a bounded process, supply and temperature grid on one prepared design."""
 import csv
+from itertools import product
 import subprocess
 import zipfile
+
+
+def axes(corners,nominal,voltages,temperatures):
+    def values(items,default,lo,hi,name):
+        if items is None:
+            return [default]
+        if not isinstance(items,list) or not 1<=len(items)<=5:
+            raise ValueError(f"{name} 값을 1~5개 입력하세요.")
+        if not all(type(x) in (float,int) and lo<=x<=hi for x in items):
+            raise ValueError(f"{name} 허용 범위 {lo} ~ {hi}")
+        if len(items)!=len(set(items)):
+            raise ValueError(f"{name} 값이 중복됩니다.")
+        return sorted(items)
+    vs=values(voltages,nominal,1.2,1.98,"VDD")
+    ts=values(temperatures,27,-40,125,"온도")
+    if len(corners)*len(vs)*len(ts)>45:
+        raise ValueError("한 번에 PVT 조건을 45개까지 비교할 수 있습니다.")
+    return dict(corner=corners,vdd=vs,temp=ts)
+
+
+def conditions(axes):
+    # Preserve the original archive paths and keys for a process-only comparison.
+    grid=len(axes["vdd"])*len(axes["temp"])>1
+    points={}
+    for corner,(i,v),(j,t) in product(axes["corner"],enumerate(axes["vdd"]),enumerate(axes["temp"])):
+        key=f"{corner}_v{i}_t{j}" if grid else corner
+        points[key]=dict(corner=corner,vdd=v,temp=t)
+    return points
 
 
 def metrics(data,bench):
@@ -26,26 +55,27 @@ def metrics(data,bench):
     return {"status":status,"values":values}
 
 
-def run(work,cell,corners,net,physical,simulate,progress=None):
+def run(work,cell,axes,net,physical,simulate,progress=None):
     test=cell["test"]
     bench=test.get("bench","dc")
     headings={"dc":["tphl_ps","tplh_ps"],"dff":["clk_q_rise_ps","clk_q_fall_ps"]}
-    result={"keys":list(corners),"bench":bench,"pre":{}}
+    points=conditions(axes)
+    result={"keys":list(points),"axes":axes,"conditions":points,"bench":bench,"pre":{}}
     decks={"pre":net}
     if physical is not None:
         result["post"]={}
         decks["post"]=physical
-    total=len(corners)*len(decks)
+    total=len(points)*len(decks)
     done=0
     with (work/"corners.csv").open("w",encoding="utf-8",newline="") as f:
         writer=csv.writer(f)
         writer.writerow(["corner","source","bench","status","vdd_v","load_ff","rise_ps",
-                         *headings.get(bench,["min_high_v","max_low_v"])])
-        for key in corners:
+                         *headings.get(bench,["min_high_v","max_low_v"]),"temperature_c","folder"])
+        for key,point in points.items():
             folder=work/key
             folder.mkdir()
-            # Only the model section changes. Never mutate the cell or its testbench.
-            variant={**cell,"test":{**test,"corner":key}}
+            variant={**cell,"test":{**test,"corner":point["corner"],"vdd":point["vdd"],
+                                    "temperature":point["temp"]}}
             for source,deck in decks.items():
                 if progress:
                     progress(key,source,done,total)
@@ -54,15 +84,15 @@ def run(work,cell,corners,net,physical,simulate,progress=None):
                 except (ValueError,OSError,subprocess.SubprocessError) as e:
                     data={"error":str(e)}
                 info=metrics(data,bench)
-                writer.writerow([key.upper(),source,bench,info["status"],test["vdd"],test["load"],
-                                 test["rise"],*info["values"]])
+                writer.writerow([point["corner"].upper(),source,bench,info["status"],point["vdd"],
+                                 test["load"],test["rise"],*info["values"],point["temp"],key])
                 result[source][key]={**data,**info}
                 done+=1
     with zipfile.ZipFile(work/"corners.zip","w",zipfile.ZIP_DEFLATED) as archive:
         for name in ("corners.csv","schematic.spice","post.spice"):
             if (work/name).is_file():
                 archive.write(work/name,name)
-        for key in corners:
+        for key in points:
             for file in sorted((work/key).iterdir()):
                 if file.is_file() and file.suffix in (".cir",".raw",".dat",".log"):
                     archive.write(file,key+"/"+file.name)

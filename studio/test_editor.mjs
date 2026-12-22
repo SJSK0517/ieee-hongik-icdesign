@@ -15,6 +15,7 @@ import {connections,browserFor,probeAt,toggleMarks} from './ui/probe.js';
 import {lvsDebug} from './ui/lvs.js';
 import {points,sampleAt,timingRows,timingWindow,traces} from './ui/wave.js';
 import {cornerMetrics,cornerTracks,sweepView,cornerColors} from './ui/corners.js';
+import {plan,extremes,resultsTable,sliceKeys} from './ui/pvt.js';
 import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -102,6 +103,59 @@ test('pass gates and latches compare minimum high and maximum low in volts',()=>
     view.hidden.add('ss');
     assert.equal(cornerMetrics(sweep,view,1.8)[1].span,null)
   }
+});
+test('PVT plans expand selected axes in simulation order and reject invalid lists',()=>{
+  const {points}=plan(['tt','ss'],'1.98, 1.62','125, -40, 27');
+  assert.equal(points.length,12);
+  assert.deepEqual(points[0],{corner:'tt',vdd:1.62,temp:-40});
+  assert.deepEqual(points[7],{corner:'ss',vdd:1.62,temp:27});
+  assert.deepEqual(points.at(-1),{corner:'ss',vdd:1.98,temp:125});
+  assert.equal(plan(Object.keys(cornerColors),'1.62 1.8 1.98','-40 27 125').points.length,45);
+  for(const [v,t] of [['','27'],['1.8','27,27.0'],['1.8','NaN'],['2','27'],['1.5','126'],
+   ['1.8',''],['1.3','-41'],['1.2,1.3,1.4','-40,0,27,125']])
+   assert.throws(()=>plan(Object.keys(cornerColors),v,t));
+  assert.throws(()=>plan([],'1.8','27'))
+});
+function fixturePvt(){
+  const axes={corner:['ss','ff'],vdd:[1.2,1.8],temp:[-40,27,125]};
+  const {points}=plan(axes.corner,axes.vdd.join(','),axes.temp.join(','));
+  const pre={},conditions={};
+  for(const [i,p] of points.entries()){
+    const key='run'+i;
+    const tphl=32-i,tplh=54+i;
+    conditions[key]=p;
+    pre[key]={tran:[[0,0,p.vdd],[1,p.vdd,0],[2,0,p.vdd]],status:'DONE',tphl,tplh,values:[tphl,tplh]}
+  }
+  return {bench:'dc',axes,keys:Object.keys(pre),conditions,pre}
+}
+test('PVT slice changes one axis while holding the others fixed',()=>{
+  const s=fixturePvt(),view=sweepView(s,{corner:'ss',vdd:1.8});
+  assert.deepEqual(sliceKeys(s,view),['run4','run10']);
+  view.axis='vdd';
+  assert.deepEqual(cornerTracks(s,view).map(t=>t.label),['1.2 V','1.8 V']);
+  view.axis='temp';
+  view.focus.vdd=1.2;
+  assert.deepEqual(sliceKeys(s,view),['run0','run1','run2']);
+  assert.deepEqual(cornerTracks(s,view).map(t=>t.vdd),[1.2,1.2,1.2]);
+  assert.equal(cornerMetrics(s,view,1.8)[0].row.time,.5);
+  assert.equal(cornerMetrics(s,view,1.8)[1].row.time,1.5)
+});
+test('global PVT extrema exclude failures and missing crossings on the chosen side',()=>{
+  const s=fixturePvt(),view=sweepView(s);
+  s.post=structuredClone(s.pre);
+  s.post.run11.status='FAIL';
+  s.post.run0.status='ERROR';
+  s.post.run1.values[0]=null;
+  assert.deepEqual(extremes(s,'pre',0),['run11','run0']);
+  assert.deepEqual(extremes(s,'post',0),['run10','run2']);
+  assert.deepEqual(extremes(s,'post',1),['run1','run10']);
+  view.side='post';view.pair=extremes(s,'post',0);
+  const [a,b]=cornerTracks(s,view);
+  assert.deepEqual([a.label,b.label],['A','B']);
+  assert.notEqual(a.color,b.color);
+  assert.equal(cornerMetrics(s,view,1.8)[0].span,8);
+  const table=resultsTable(s,view,cornerMetrics(s,view,1.8),{by:'0',dir:1});
+  assert.equal((table.match(/data-pvt-focus=/g)||[]).length,12)
 });
 test('pin rename follows both views and preserves the legacy role',()=>{
   const c=cell();

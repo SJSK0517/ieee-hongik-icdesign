@@ -102,7 +102,7 @@
 </main>
 <dialog id="sweepDialog" aria-labelledby="sweepTitle">
  <form id="sweepForm">
-  <h2 id="sweepTitle">공정 코너 비교</h2>
+  <h2 id="sweepTitle">PVT 비교 <small>공정 · 전압 · 온도</small></h2>
   <p id="sweepConditions"></p>
   <fieldset>
    <legend>해석 대상</legend>
@@ -113,6 +113,12 @@
    <legend>SKY130 모델</legend>
    <div id="cornerChoices"></div>
   </fieldset>
+  <div id="pvtOptions"><b>전압과 온도</b><button type="button" id="nominalPvt">셀 기본값</button><button type="button" id="examplePvt">3 × 3 예시</button></div>
+  <div id="pvtInputs">
+   <label>VDD (V)<input id="sweepVdd" type="text" autocomplete="off" aria-describedby="pvtHint"><small>1.2 ~ 1.98 V</small></label>
+   <label>온도 (°C)<input id="sweepTemp" type="text" autocomplete="off" aria-describedby="pvtHint"><small>−40 ~ 125 °C</small></label>
+  </div>
+  <div id="pvtHint">쉼표로 구분해 각각 1~5개를 입력하세요. 모든 조합을 최대 45조건까지 실행합니다.</div>
   <div id="sweepCount" role="status"></div>
   <div class="cell-actions">
    <button type="button" id="lastSweep" hidden>이전 결과</button>
@@ -121,6 +127,17 @@
    <button type="submit" id="submitSweep" class="primary">비교 실행</button>
   </div>
  </form>
+</dialog>
+<dialog id="pvtProgress" aria-labelledby="pvtRunning">
+ <h2 id="pvtRunning">PVT 해석 중</h2>
+ <div id="pvtStep" role="status"></div>
+ <progress id="pvtBar" aria-label="완료한 해석 수"></progress>
+ <div><span id="pvtDone"></span><button type="button" id="stopPvt">중지</button></div>
+</dialog>
+<dialog id="pvtDialog" aria-labelledby="pvtTitle">
+ <div class="pvt-top"><h2 id="pvtTitle">PVT 전체 결과</h2><button id="closePvt" type="button">닫기</button></div>
+ <p>최솟값과 최댓값을 비교하거나 표에서 A와 B를 차례로 고르세요. 열 제목을 누르면 정렬됩니다.</p>
+ <div id="pvtList"></div>
 </dialog>
 <dialog id="cellDialog" aria-labelledby="cellTitle" aria-describedby="cellDescription">
  <form id="cellForm" novalidate>
@@ -147,7 +164,8 @@
 <p><b>회로도</b>에서 MOS와 핀을 놓고 배선 시작점과 끝점을 클릭하세요. 꺾이는 위치는 Space로 바꿉니다. 배선 끝이 다른 배선에 닿으면 접속됩니다. 핀 이름은 선택 후 오른쪽에서 바꾸세요. 테스트벤치에서 각 핀의 역할을 지정합니다.</p>
 <p><b>파형</b>에서 휠로 확대하고 클릭으로 기준점을 고정하세요. 기본 해석은 DC와 과도 해석을 지원합니다. 클록이 있는 예제에서는 클럭과 데이터, 출력이 별도 파형으로 표시됩니다. 오른쪽 표에서 상승 에지를 클릭하면 해당 구간을 확대합니다.</p>
 <p><b>Post-layout</b>과 <b>전체 실행</b>은 LVS가 일치하면 같은 조건에서 레이아웃도 해석합니다. 겹쳐 보기의 주황색 실선은 회로도 출력, 분홍색 점선은 레이아웃 출력입니다. 지연 표의 행을 눌러 전이 구간을 확대하세요. 출력 기생 C를 펼치면 각 넷에 연결된 커패시턴스가 보입니다. 배선 저항은 제외합니다.</p>
-<p><b>공정 코너 비교</b>에서 비교할 모델과 해석 대상을 고르세요. 레이아웃은 LVS 일치 후 기생 C를 반영합니다. 파형 위에서 회로도와 레이아웃을 전환하고 코너 이름으로 표시를 켜거나 끕니다. 지연 차이(Δ)를 누르면 표시된 코너 중 가장 빠른 전이와 느린 전이를 확대합니다. CSV에는 실행한 모든 코너가 담깁니다.</p>
+<p><b>PVT 비교</b>에서 공정과 해석 대상을 선택하고 VDD와 온도를 쉼표로 구분해 입력하세요. 셀 기본값은 현재 VDD와 27 °C입니다. 레이아웃은 LVS 일치 후 기생 C를 반영합니다. 실행 중 중지를 누르면 현재 해석을 마친 뒤 중지합니다.</p>
+<p>오른쪽에서 공정, VDD, 온도 중 비교할 항목을 고르세요. 파형 위에서 회로도와 레이아웃을 전환하고 조건 이름으로 표시를 켜거나 끕니다. 전압이 다른 과도 파형은 각 VDD에 대한 비율로 표시합니다. 전체 조건 표에서 지연 최솟값과 최댓값을 누르거나 직접 두 줄을 골라 비교하세요. CSV에 모든 조건이 담깁니다.</p>
 <p><b>레이아웃</b>의 그리드 한 칸은 0.01 µm입니다. 오른쪽에서 레이어를 고른 뒤 드래그해 사각형을 그리세요. 포트는 선택 레이어 위를 클릭해 붙입니다. DRC 표시는 오른쪽 항목을 누르면 확대됩니다. 겹친 도형은 Alt+클릭으로 순환합니다.</p>
 <p><b>레이어</b>에서 이름을 눌러 그릴 레이어를 고릅니다. <b>표시</b>를 끄면 하위 셀의 같은 레이어까지 숨깁니다. <b>선택</b>을 끄면 보이는 도형을 통과해 뒤쪽을 선택할 수 있습니다. 인스턴스 경계는 별도 행에서 조절합니다. <b>현재만</b>은 작업 레이어만 표시하고 <b>초기화</b>는 모두 표시하고 선택을 허용합니다. 설정은 이 탭의 화면에만 적용되며 검증과 GDS에는 영향이 없습니다.</p>
 <p><b>Cross Probe</b>에서 왼쪽 회로도와 오른쪽 레이아웃의 소자나 배선을 클릭하면 양쪽에 함께 표시합니다. 휠로 확대하고 가운데 버튼으로 이동하세요. 오른쪽에서 P로 배선한 뒤 M으로 연결 탐색기에 돌아옵니다.</p>

@@ -29,6 +29,8 @@ HOST=f"127.0.0.1:{PORT}"
 URL=f"http://{HOST}"
 LOCK=threading.Lock()
 SWEEP_PROGRESS={}
+SWEEP_LOCK=threading.Lock()
+ACTIVE_SWEEP=None
 SWEEP_FILES={"corners.csv","corners.zip"}
 POST_FILES={"post.spice","post.test.cir","post.tran.raw","post.dc.dat","post.tran.dat","post.ngspice.log"}
 EXPORTS={"magic.zip","design.sym","xschem.zip","design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
@@ -224,6 +226,39 @@ def manage(action,body,library):
     return new
 
 
+def stop_sweep(body):
+    # A comparison owns LOCK during ngspice. Only its initiating tab can stop it.
+    with SWEEP_LOCK:
+        if not ACTIVE_SWEEP or not ACTIVE_SWEEP[0] or body.get("job")!=ACTIVE_SWEEP[0]:
+            return {"stopping":False}
+        ACTIVE_SWEEP[1].set()
+        return {"stopping":True}
+
+
+def run_sweep(work,cell,body,name,library,rev):
+    global ACTIVE_SWEEP,SWEEP_PROGRESS
+    job=body.get("job")
+    engine.require(job is None or isinstance(job,str) and 1<=len(job)<=80,"실행 ID 오류")
+    stopped=threading.Event()
+    with SWEEP_LOCK:
+        ACTIVE_SWEEP=(job,stopped)
+    def progress(key,source,done,total):
+        global SWEEP_PROGRESS
+        if stopped.is_set():
+            raise ValueError("중지 요청")
+        SWEEP_PROGRESS=dict(name=name,revision=rev,corner=key,source=source,done=done,total=total)
+    try:
+        current=engine.run(work,cell,body["mode"],name,library,corners=body.get("corners"),
+                           voltages=body.get("voltages"),temperatures=body.get("temperatures"),
+                           progress=progress)
+    finally:
+        with SWEEP_LOCK:
+            ACTIVE_SWEEP=None
+            SWEEP_PROGRESS={}
+    # Leave the last completed result and its exports intact on cancellation.
+    return None if stopped.is_set() else current
+
+
 def process(action,body):
     name=body["name"]
     engine.require(re.fullmatch(NAME,name),"셀 이름은 영어로 시작하는 영문·숫자·밑줄 1~32자입니다.")
@@ -287,15 +322,9 @@ def process(action,body):
         with tempfile.TemporaryDirectory(prefix="hongik_ic_") as temp:
             work=Path(temp)
             if body["mode"] in ("sweep","sweep_post"):
-                global SWEEP_PROGRESS
-                def progress(key,source,done,total):
-                    global SWEEP_PROGRESS
-                    SWEEP_PROGRESS=dict(name=name,revision=rev,corner=key,source=source,done=done,total=total)
-                try:
-                    current=engine.run(work,cell,body["mode"],name,library,
-                                       corners=body.get("corners"),progress=progress)
-                finally:
-                    SWEEP_PROGRESS={}
+                current=run_sweep(work,cell,body,name,library,rev)
+                if current is None:
+                    return {"stopped":True}
             else:
                 current=engine.run(work,cell,body["mode"],name,library)
             folder.mkdir(parents=True,exist_ok=True)
@@ -355,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
             # The simulation owns LOCK. Publish a complete read-only snapshot.
             return self.reply(encode(SWEEP_PROGRESS))
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/corners.js","/generate.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/corners.js","/pvt.js","/generate.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:
@@ -379,10 +408,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             action=self.path.removeprefix("/api/")
-            engine.require(action in ("open","save","run","symbol","pcell","check_layout","rename","delete","restore"),"잘못된 요청")
+            engine.require(action in ("open","save","run","symbol","pcell","check_layout","rename","delete","restore","stop_sweep"),"잘못된 요청")
             size=int(self.headers["Content-Length"])
             engine.require(0<size<=250000,"요청 크기 오류")
             body=json.loads(self.rfile.read(size))
+            if action=="stop_sweep":
+                engine.require(isinstance(body,dict),"실행 ID 오류")
+                return self.reply(encode(stop_sweep(body)))
             with LOCK:
                 data=encode(process(action,body))
             self.reply(data)

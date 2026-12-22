@@ -777,10 +777,10 @@ function waveLine(data,col,tx,ty,color,source){
  const dash=source==='post'&&s.waveSource==='both'?' stroke-dasharray="6 3"':'';
  return '<polyline data-wave="'+source+'" points="'+coords+'" stroke="'+color+'" fill="none" stroke-linejoin="round" stroke-width="2.2"'+dash+'/>'
 }
-function arrivals(tx,ty){
+function arrivals(tx,ty,vdd){
  if(!wave.arrival||!wave.colors&&s.waveSource!=='both')return '';
  const [first,last]=wave.colors||[amber,pink];
- const [a,b]=wave.arrival.map(tx),y=ty(s.cell.test.vdd/2);
+ const [a,b]=wave.arrival.map(tx),y=ty(vdd/2);
  const delta=(wave.arrival[1]-wave.arrival[0])*1000;
  const label='Δ '+(delta>0?'+':'')+delta.toFixed(2)+' ps';
  const cx=plot.x+plot.w-60;
@@ -790,29 +790,31 @@ function arrivals(tx,ty){
  return '<g data-arrivals="">'+line(a,y,b,y,white,1.5,'stroke-dasharray="3 3"')+
   dot(a,y,5,'#0c1420')+dot(b,y,5,'#0c1420')+dot(a,y,3.6,first)+dot(b,y,3.6,last)+tag+'</g>'
 }
-function cursorValues(t,row,signals,outputs){
+function cursorValues(t,row,signals,outputs,relative){
  const unit=s.mode==='dc'?' V':' ns',sample=$('sample');
  const value=(name,v,cls='')=>'<div class="field '+cls+'">'+name+'<b>'+v.toFixed(4)+' V</b></div>';
+ const input=(name,v)=>relative?'<div class="field">'+name+'<b>'+(100*v/outputs[0].vdd).toFixed(2)+'% VDD</b></div>':value(name,v);
  $('pos').textContent=t.toFixed(4)+unit;
  if(!sample)return;
  let html='<b>'+t.toFixed(4)+unit+'</b>';
  if(wave.mark!=null)html+='<span>Δ '+Math.abs(t-wave.mark).toFixed(4)+unit+'</span>';
- if(signals.clock)html+=value(signals.clock,row[3]);
- if(signals.clock_b)html+=value(signals.clock_b,row[4]);
- html+=value(signals.pulse,row[1]);
- for(const {key,color,v} of outputs){
+ if(signals.clock)html+=input(signals.clock,row[3]);
+ if(signals.clock_b)html+=input(signals.clock_b,row[4]);
+ html+=input(signals.pulse,row[1]);
+ for(const {key,color,v,label} of outputs){
   const source=({pre:'회로도',post:'레이아웃'})[key];
-  const label=source||'<i class="sw" style="background:'+color+'"></i> '+key.toUpperCase();
-  html+=value(signals.probe+' · '+label,v,key)
+  const tag=source||'<i class="sw" style="background:'+color+'"></i> '+label;
+  html+=value(signals.probe+' · '+tag,v,key)
  }
  if(outputs.length===2&&outputs[1].key==='post')html+=value('ΔV',outputs[1].v-outputs[0].v);
  sample.innerHTML=html
 }
 function sampleOutputs(outputs,t){
- return outputs.map(({key,sim,color})=>({key,color,v:sampleAt(sim[s.mode],t)[2]}))
+ // A DC curve ends at its own supply. Never extrapolate its last sample.
+ return outputs.filter(o=>s.mode!=='dc'||t<=o.sim.dc.at(-1)[0]).map(o=>({...o,v:sampleAt(o.sim[s.mode],t)[2]}))
 }
-function lanes(sim,outputs){
- const data=sim.tran,check=sim.check,max=data.at(-1)[0],v=s.cell.test.vdd;
+function lanes(sim,outputs,v,relative){
+ const data=sim.tran,check=sim.check,max=data.at(-1)[0];
  const channels=[[3,'clock','#b9a3ff']];
  if(sim.signals.clock_b)channels.push([4,'clock_b','#72b6ff']);
  channels.push([1,'pulse',teal],[2,'probe',outputs.length>1?white:outputs[0].color]);
@@ -827,7 +829,7 @@ function lanes(sim,outputs){
  for(let i=0;i<channels.length;i++){
   const [col,role,color]=channels[i],name=label(role);
   b+=rect(left,top+i*h,w,h,i%2?'#101a27':'#142233');
-  b+=text(left-8,ty(i,v)+4,v+'V','#8da4ba',10,'end');
+  b+=text(left-8,ty(i,v)+4,relative?'100%':v+'V','#8da4ba',10,'end');
   b+=text(left-8,ty(i,0)+4,'0','#8da4ba',10,'end');
   b+=text(left-8,ty(i,v/2)+4,name.length>6?name.slice(0,5)+'…':name,color,12,'end');
   for(const level of [0,v])b+=line(left,ty(i,level),left+w,ty(i,level),'#2e4053',1)
@@ -854,18 +856,18 @@ function lanes(sim,outputs){
  channels.forEach(([col,role,color],i)=>{
   const project=value=>ty(i,value);
   if(col===2){
-   for(const t of outputs)b+=waveLine(t.sim.tran,2,tx,project,t.color,t.key)
-  }else b+=waveLine(data,col,tx,project,color,role)
+   for(const t of outputs)b+=waveLine(t.sim.tran,2,tx,y=>project(y*t.scale),t.color,t.key)
+  }else b+=waveLine(data,col,tx,y=>project(y*outputs[0].scale),color,role)
  });
  b+='</g>';
- b+=arrivals(tx,value=>ty(channels.length-1,value));
+ b+=arrivals(tx,value=>ty(channels.length-1,value),v);
  for(const t of new Set([wave.mark,wave.cursor])){
   if(t==null||t<wave.lo||t>hi)continue;
   const row=sampleAt(data,t),samples=sampleOutputs(outputs,t),px=tx(t);
   b+=line(px,top,px,endY,white,1,'stroke-dasharray="3 3"');
-  channels.forEach(([col,role,color],i)=>{if(col!==2)b+=dot(px,ty(i,row[col]),3.6,color)});
-  for(const sample of samples)b+=dot(px,ty(channels.length-1,sample.v),3.6,sample.color);
-  cursorValues(t,row,sim.signals,samples)
+  channels.forEach(([col,role,color],i)=>{if(col!==2)b+=dot(px,ty(i,row[col]*outputs[0].scale),3.6,color)});
+  for(const sample of samples)b+=dot(px,ty(channels.length-1,sample.v*sample.scale),3.6,sample.color);
+  cursorValues(t,row,sim.signals,samples,relative)
  }
  return b
 }
@@ -875,40 +877,47 @@ function wavePlot(){
  const outputs=comparing?cornerTracks(r.sweep,s.sweepView):
   [{key:postOnly?'post':'pre',color:postOnly?pink:amber,sim:main}];
  if(!comparing&&other)outputs.push({key:'post',color:pink,sim:other});
- const sim=outputs[0]?.sim;
+ // Compare transitions at 50% of each supply. Keep actual volts for DC and cursor readouts.
+ for(const o of outputs)o.vdd??=s.cell.test.vdd;
+ const vMax=Math.max(...outputs.map(o=>o.vdd));
+ const relative=s.mode==='tran'&&outputs.some(o=>o.vdd!==vMax);
+ const v=relative?1:vMax;
+ for(const o of outputs)o.scale=relative?1/o.vdd:1;
+ const ref=s.mode==='dc'?outputs.find(o=>o.vdd===vMax):outputs[0];
+ const sim=ref?.sim;
  if($('sample'))$('sample').replaceChildren();
- if(sim?.check)return lanes(sim,outputs);
+ if(sim?.check)return lanes(sim,outputs,v,relative);
  const data=sim?.[s.mode];
  if(!data){
   plot=null;$('scale').textContent='—';
   return text(W/2,H/2,comparing?'표시할 파형이 없습니다. 코너별 결과를 확인하세요.':'시뮬레이션을 실행하면 파형이 표시됩니다.','#b0c5dc',14,'middle')
  }
- const max=data.at(-1)[0],v=s.cell.test.vdd;
+ const max=data.at(-1)[0];
  wave.span??=max;wave.lo??=0;
  const x=60,y=32,w=W-92,h=H-105,hi=wave.lo+wave.span;
  let low=-.08,high=v+.08;
- for(const t of outputs)for(const row of t.sim[s.mode]){low=Math.min(low,row[2]);high=Math.max(high,row[2])}
+ for(const t of outputs)for(const row of t.sim[s.mode]){low=Math.min(low,row[2]*t.scale);high=Math.max(high,row[2]*t.scale)}
  const tx=t=>x+w*(t-wave.lo)/wave.span,ty=a=>y+h*(high-a)/(high-low),label=s.mode==='dc'?sim.signals.pulse+' (V)':'Time (ns)';
  plot={x,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
- let b='<defs><clipPath id="frame">'+rect(x,y,w,h,'white')+'</clipPath></defs>'+text(16,20,'V','#acc4df')+text(x+w/2,H-21,label,'#acc4df',13,'middle');
+ let b='<defs><clipPath id="frame">'+rect(x,y,w,h,'white')+'</clipPath></defs>'+text(12,20,relative?'% VDD':'V','#acc4df')+text(x+w/2,H-21,label,'#acc4df',13,'middle');
  for(let i=0;i<=6;i++){
-  const a=v*i/6;b+=line(x,ty(a),x+w,ty(a),'#314051',1)+text(x-11,ty(a)+4,a.toFixed(2),'#acc4df',12,'end')
+  const a=v*i/6;b+=line(x,ty(a),x+w,ty(a),'#314051',1)+text(x-11,ty(a)+4,relative?(a*100).toFixed(1):a.toFixed(2),'#acc4df',12,'end')
  }
  const n=w>490?9:5;
  for(let i=0;i<=n;i++){
   const t=wave.lo+wave.span*i/n;b+=line(tx(t),y,tx(t),y+h,'#314051',1)+text(tx(t),y+h+21,t.toFixed(wave.span<.3?3:2),'#acc4df',12,'middle')
  }
  b+='<g clip-path="url(#frame)">';
- b+=waveLine(data,1,tx,ty,teal,'pulse');
- for(const t of outputs)b+=waveLine(t.sim[s.mode],2,tx,ty,t.color,t.key);
+ b+=waveLine(data,1,tx,y=>ty(y*ref.scale),teal,'pulse');
+ for(const t of outputs)b+=waveLine(t.sim[s.mode],2,tx,y=>ty(y*t.scale),t.color,t.key);
  b+='</g>';
- b+=arrivals(tx,ty);
+ b+=arrivals(tx,ty,v);
  for(const t of new Set([wave.mark,wave.cursor])){
   if(t==null||t<wave.lo||t>hi)continue;
   const row=sampleAt(data,t),samples=sampleOutputs(outputs,t),px=tx(t);
-  b+=line(px,y,px,y+h,white,1,'stroke-dasharray="4 4"')+dot(px,ty(row[1]),4,teal);
-  for(const sample of samples)b+=dot(px,ty(sample.v),4,sample.color);
-  cursorValues(t,row,sim.signals,samples)
+  b+=line(px,y,px,y+h,white,1,'stroke-dasharray="4 4"')+dot(px,ty(row[1]*ref.scale),4,teal);
+  for(const sample of samples)b+=dot(px,ty(sample.v*sample.scale),4,sample.color);
+  cursorValues(t,row,sim.signals,samples,relative)
  }
  return b
 }

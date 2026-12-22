@@ -343,6 +343,8 @@ def capacitance(net,output):
 def simulate(work,c,net,post=False):
     t=c["test"]
     v=t["vdd"]
+    temp=t.get("temperature",27)
+    number(temp,-40,125)
     prefix="post." if post else ""
     match=re.search(r"^\.subckt design[ \t]+(.+)$",re.sub(r"\n\+", " ",net),re.M|re.I)
     require(match,"design 넷리스트의 포트를 확인하세요.")
@@ -377,6 +379,7 @@ def simulate(work,c,net,post=False):
     subckt=re.sub(r'(?im)^\.end\s*$', '',net)
     bench=f"""SKY130A CMOS transient and DC
 .lib {TECH}/ngspice/sky130.lib.spice {t['corner']}
+.temp {temp}
 {subckt}
 XU {' '.join(nodes)} design
 {bias}
@@ -446,7 +449,7 @@ def catalog(folder):
                 continue
     return cells
 
-def run(work,c,mode,name="design",library=None,*,corners=None,progress=None):
+def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temperatures=None,progress=None):
     validate(c)
     sweeping=mode in ("sweep","sweep_post")
     if sweeping:
@@ -456,6 +459,7 @@ def run(work,c,mode,name="design",library=None,*,corners=None,progress=None):
                 all(k in CORNERS for k in corners) and len(corners)==len(set(corners)),
                 "중복 없이 비교할 공정 코너를 선택하세요.")
         corners=[key for key in CORNERS if key in corners]
+        axes=sweep.axes(corners,c["test"]["vdd"],voltages,temperatures)
     if library is None and (c.get("instances") or c.get("placements")):
         library=catalog(BASE/"cells")
     children=hierarchy.resolve(name,c,library or {})
@@ -502,7 +506,7 @@ def run(work,c,mode,name="design",library=None,*,corners=None,progress=None):
                 if paired:
                     output=next((p[0] for p in c["pins"] if pin_role(p,c["test"])=="probe"),"")
                     physical,_=post_deck(work,output)
-                return sweep.run(work,c,corners,net,physical,simulate,progress)
+                return sweep.run(work,c,axes,net,physical,simulate,progress)
             value=attempt("sweep",compare_corners)
             if value:
                 results["sweep"]=value
