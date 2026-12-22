@@ -32,10 +32,11 @@ SWEEP_PROGRESS={}
 SWEEP_LOCK=threading.Lock()
 ACTIVE_SWEEP=None
 SWEEP_FILES={"corners.csv","corners.zip"}
+TIMING_FILES={"timing.csv","timing.zip"}
 POST_FILES={"post.spice","post.test.cir","post.tran.raw","post.dc.dat","post.tran.dat","post.ngspice.log"}
 EXPORTS={"magic.zip","design.sym","xschem.zip","design.sch","design.mag","design.gds","schematic.spice","extracted.spice",
          "test.cir","tran.raw","dc.dat","tran.dat","xschem.log","ngspice.log",
-         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}|POST_FILES|SWEEP_FILES
+         "magic.log","netgen.log","compare.out","compare.json","layout.tcl"}|POST_FILES|SWEEP_FILES|TIMING_FILES
 NAME=hierarchy.CELL_NAME
 
 def initialize():
@@ -246,11 +247,11 @@ def run_sweep(work,cell,body,name,library,rev):
         global SWEEP_PROGRESS
         if stopped.is_set():
             raise ValueError("중지 요청")
-        SWEEP_PROGRESS=dict(name=name,revision=rev,corner=key,source=source,done=done,total=total)
+        SWEEP_PROGRESS=dict(name=name,revision=rev,mode=body["mode"],corner=key,source=source,done=done,total=total)
     try:
         current=engine.run(work,cell,body["mode"],name,library,corners=body.get("corners"),
                            voltages=body.get("voltages"),temperatures=body.get("temperatures"),
-                           progress=progress)
+                           options=body.get("options"),progress=progress)
     finally:
         with SWEEP_LOCK:
             ACTIVE_SWEEP=None
@@ -321,7 +322,7 @@ def process(action,body):
         engine.require(rev==body["revision"],"파일이 변경되었습니다. 셀을 다시 여세요.")
         with tempfile.TemporaryDirectory(prefix="hongik_ic_") as temp:
             work=Path(temp)
-            if body["mode"] in ("sweep","sweep_post"):
+            if body["mode"] in ("sweep","sweep_post","timing","timing_post"):
                 current=run_sweep(work,cell,body,name,library,rev)
                 if current is None:
                     return {"stopped":True}
@@ -339,11 +340,12 @@ def process(action,body):
                 result.pop("post",None)
                 for file in POST_FILES:
                     (folder/file).unlink(missing_ok=True)
-            if ("sweep" in current or "net" in current or
-                    ("lvs" in current and not current["lvs"].get("match") and "post" in result.get("sweep",{}))):
-                result.pop("sweep",None)
-                for file in SWEEP_FILES:
-                    (folder/file).unlink(missing_ok=True)
+            for stage,exports in (("sweep",SWEEP_FILES),("timing",TIMING_FILES)):
+                if (stage in current or "net" in current or
+                        ("lvs" in current and not current["lvs"].get("match") and "post" in result.get(stage,{}))):
+                    result.pop(stage,None)
+                    for file in exports:
+                        (folder/file).unlink(missing_ok=True)
             if "net" not in current and body["mode"]!="drc":
                 result.pop("net",None)
             result.update(current)
@@ -384,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             # The simulation owns LOCK. Publish a complete read-only snapshot.
             return self.reply(encode(SWEEP_PROGRESS))
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/corners.js","/pvt.js","/generate.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/corners.js","/pvt.js","/timing.js","/generate.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:

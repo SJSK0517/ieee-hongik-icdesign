@@ -128,6 +128,39 @@
   </div>
  </form>
 </dialog>
+<dialog id="timingDialog" aria-labelledby="timingTitle">
+ <form id="timingForm">
+  <h2 id="timingTitle">Setup / Hold 측정</h2>
+  <p id="timingCell"></p>
+  <fieldset>
+   <legend>해석 대상</legend>
+   <label><input type="radio" name="scope" value="timing" checked>회로도</label>
+   <label><input type="radio" name="scope" value="timing_post">회로도 + 레이아웃</label>
+  </fieldset>
+  <label class="timing-field">측정 조건<select id="timingPreset"></select></label>
+  <div class="timing-inputs">
+   <label>공정<select id="timingCorner"></select></label>
+   <label>VDD (V)<input type="number" min="1.2" max="1.98" step="any" required id="timingVdd"></label>
+   <label>온도 (°C)<input type="number" min="-40" max="125" step="any" required id="timingTemp"></label>
+  </div>
+  <div class="timing-inputs two">
+   <label>CLK → Q 지연 증가 허용치<select id="timingLimit">
+    <option value="5">+5%</option><option value="10" selected>+10%</option>
+    <option value="20">+20%</option><option value="0">기능만 판정</option>
+   </select></label>
+   <label>최종 경계 간격<select id="timingStep">
+    <option value="8">8 ps</option><option value="2" selected>2 ps</option><option value="1">1 ps</option>
+   </select></label>
+  </div>
+  <div class="timing-explain">CLK 상승을 기준으로 D 상승과 하강을 각각 시험합니다. Q가 900 ps 안에 목표값에 도달해 3 ns까지 유지돼야 합니다. 지연은 여유가 1,024 ps일 때와 비교합니다.</div>
+  <div id="timingCount" role="status"></div>
+  <div class="cell-actions">
+   <button type="button" id="lastTiming" hidden>이전 결과</button>
+   <div class="space"></div><button type="button" id="cancelTiming">취소</button>
+   <button type="submit" class="primary" id="submitTiming">측정 실행</button>
+  </div>
+ </form>
+</dialog>
 <dialog id="pvtProgress" aria-labelledby="pvtRunning">
  <h2 id="pvtRunning">PVT 해석 중</h2>
  <div id="pvtStep" role="status"></div>
@@ -164,6 +197,8 @@
 <p><b>회로도</b>에서 MOS와 핀을 놓고 배선 시작점과 끝점을 클릭하세요. 꺾이는 위치는 Space로 바꿉니다. 배선 끝이 다른 배선에 닿으면 접속됩니다. 핀 이름은 선택 후 오른쪽에서 바꾸세요. 테스트벤치에서 각 핀의 역할을 지정합니다.</p>
 <p><b>파형</b>에서 휠로 확대하고 클릭으로 기준점을 고정하세요. 기본 해석은 DC와 과도 해석을 지원합니다. 클록이 있는 예제에서는 클럭과 데이터, 출력이 별도 파형으로 표시됩니다. 오른쪽 표에서 상승 에지를 클릭하면 해당 구간을 확대합니다.</p>
 <p><b>Post-layout</b>과 <b>전체 실행</b>은 LVS가 일치하면 같은 조건에서 레이아웃도 해석합니다. 겹쳐 보기의 주황색 실선은 회로도 출력, 분홍색 점선은 레이아웃 출력입니다. 지연 표의 행을 눌러 전이 구간을 확대하세요. 출력 기생 C를 펼치면 각 넷에 연결된 커패시턴스가 보입니다. 배선 저항은 제외합니다.</p>
+<p><b>Setup / Hold</b>는 상승 에지 DFF 전용입니다. D가 바뀌는 시각을 조절하며 CLK 상승에서 Q가 올바른 값을 캡처하는지 확인합니다. 기본값은 기준 CLK → Q 지연 대비 +10%까지 허용합니다. 시간차는 각 신호의 50% VDD 교차 기준입니다. Setup은 tCLK − tD, Hold는 tD − tCLK로 계산합니다.</p>
+<p>오른쪽 표에서 전이를 선택하면 통과한 파형과 인접한 실패 파형을 겹쳐 보여 줍니다. 위쪽 목록에서 개별 시험을 선택하거나 휠로 경계를 확대하세요. 음수 Hold는 CLK 전에 D가 바뀌어도 이전 값을 잡은 경우입니다. 추출 후 결과는 기생 C를 포함하고 배선 저항은 제외합니다.</p>
 <p><b>PVT 비교</b>에서 공정과 해석 대상을 선택하고 VDD와 온도를 쉼표로 구분해 입력하세요. 셀 기본값은 현재 VDD와 27 °C입니다. 레이아웃은 LVS 일치 후 기생 C를 반영합니다. 실행 중 중지를 누르면 현재 해석을 마친 뒤 중지합니다.</p>
 <p>오른쪽에서 공정, VDD, 온도 중 비교할 항목을 고르세요. 파형 위에서 회로도와 레이아웃을 전환하고 조건 이름으로 표시를 켜거나 끕니다. 전압이 다른 과도 파형은 각 VDD에 대한 비율로 표시합니다. 전체 조건 표에서 지연 최솟값과 최댓값을 누르거나 직접 두 줄을 골라 비교하세요. CSV에 모든 조건이 담깁니다.</p>
 <p><b>레이아웃</b>의 그리드 한 칸은 0.01 µm입니다. 오른쪽에서 레이어를 고른 뒤 드래그해 사각형을 그리세요. 포트는 선택 레이어 위를 클릭해 붙입니다. DRC 표시는 오른쪽 항목을 누르면 확대됩니다. 겹친 도형은 Alt+클릭으로 순환합니다.</p>

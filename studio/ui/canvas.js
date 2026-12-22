@@ -1,6 +1,7 @@
 import {mosLabel} from './mos.js';
 import {points,sampleAt,timingWindow,traces} from './wave.js';
 import {cornerTracks} from './corners.js';
+import {timingChoice,captureWindow,timingStart,timingSpan} from './timing.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
 import {spacingChecker} from './spacing.js';
 import {layoutNets} from './connectivity.js';
@@ -122,7 +123,7 @@ export function focusLvs(issue){
  }else delete views[s.view];
  draw()
 }
-export function fit(){if(s.view==='wave')waveReset();else delete views[s.view];peerView=null;draw()}
+export function fit(){if(s.view==='wave'){waveReset();wave.full=true}else delete views[s.view];peerView=null;draw()}
 export function zoom(f,x=W/2,y=H/2){
  if(s.view==='wave'&&plot){
   const p=clamp((x-plot.x)/plot.w,0,1),span=clamp(wave.span/f,plot.max/300,plot.max);
@@ -871,8 +872,96 @@ function lanes(sim,outputs,v,relative){
  }
  return b
 }
+function timingPlot(r,state){
+ const {item,main,other}=timingChoice(r,state),v=r.config.vdd;
+ if(wave.span==null)Object.assign(wave,captureWindow(main,other,wave.full));
+ const lo=wave.lo+timingStart,hi=lo+wave.span;
+ const left=W<580?48:68,w=W-left-24,top=55,bottom=H-68,h=(bottom-top)/3;
+ const tx=t=>left+w*(t-lo)/wave.span;
+ const ty=(i,y)=>top+i*h+h*(.81-.62*y/v);
+ const inside=t=>t!=null&&t>=lo&&t<=hi;
+ const clk='#b9a3ff',pass='#61e6b3',fail='#ff7d92',muted='#a2b8d0';
+ const signals=r[state.side].signals;
+ const traces=other?[main,other]:[main];
+ plot={x:left,w,max:timingSpan};
+ $('scale').textContent=Math.round(timingSpan/wave.span*100)+'%';
+ const name=(state.key.startsWith('setup')?'Setup':'Hold')+' · D '+(state.key.endsWith('rise')?'↑':'↓');
+ let b='<defs><clipPath id="timingClip">'+rect(left,top,w,bottom-top,'white')+'</clipPath></defs>';
+ b+=text(15,21,name,white,13);
+ traces.forEach((p,i)=>{
+  const color=p.passed?pass:fail,x=left+w-111-(traces.length-1-i)*147;
+  b+=line(x-19,16,x-4,16,color,2.3,p.passed?'':'stroke-dasharray="4 2"')+
+   text(x,21,(p.passed?'PASS ':'FAIL ')+p.margin+' ps',color,12)
+ });
+ const rows=[[3,signals.clock,clk],[1,signals.pulse,teal],[2,signals.probe,amber]];
+ rows.forEach(([,label,color],i)=>{
+  b+=rect(left,top+i*h,w,h,i===1?'#101a27':'#142233');
+  for(const y of [0,v])b+=line(left,ty(i,y),left+w,ty(i,y),'#2e435a',1);
+  b+=text(left-7,ty(i,v)+4,v+'V',muted,10,'end')+text(left-7,ty(i,0)+4,'0',muted,10,'end');
+  b+=text(left-7,ty(i,v/2)+4,label.slice(0,6),color,12,'end')
+ });
+ const rough=wave.span/(w<500?6:10),mag=10**Math.floor(Math.log10(rough));
+ const step=mag*[1,2,5,10].find(n=>n*mag>=rough);
+ for(let k=Math.ceil(lo/step);k<=Math.floor(hi/step);k++){
+  const t=k*step;
+  b+=line(tx(t),top,tx(t),bottom,'#334659',1)+text(tx(t),bottom+16,Number(t.toFixed(2)),muted,11,'middle')
+ }
+ b+=text(left+w/2,H-19,'CLK ↑ 기준 시간 (ps)',muted,12,'middle');
+ if(inside(0))b+=line(tx(0),top-7,tx(0),bottom,clk,1.4,'stroke-dasharray="4 4"')+
+  text(clamp(tx(0),left+41,left+w-41),top-12,'CLK ↑ 0 ps',clk,12,'middle');
+ if(inside(item.maximum))b+=line(tx(item.maximum),top+2*h,tx(item.maximum),bottom,fail,1,'stroke-dasharray="3 4"')+
+  text(clamp(tx(item.maximum)+5,left+2,left+w-96),top+2*h+13,'한계 '+item.maximum.toFixed(1)+' ps',fail,10);
+ b+='<g clip-path="url(#timingClip)">';
+ rows.forEach(([col,,color],i)=>{
+  for(const p of (col===3?[main]:traces)){
+   const stroke=col===3?clk:!p.passed?fail:other?pass:color;
+   const coords=points(p.trace,col,lo,hi,tx,y=>ty(i,y));
+   b+='<polyline data-timing-wave="'+col+'" data-verdict="'+(p.passed?'pass':'fail')+'" points="'+coords+
+    '" stroke="'+stroke+'" fill="none" stroke-linejoin="round" stroke-width="2.1"'+
+    (col!==3&&!p.passed&&other?' stroke-dasharray="5 4"':'')+'/>';
+   const x=col===3?0:col===1?p.dataPs:p.delay,y=ty(i,v/2);
+   if(inside(x)){
+    if(col!==3)b+=line(tx(x),top+i*h,tx(x),top+(i+1)*h,stroke,1,'stroke-dasharray="2 4"');
+    b+=dot(tx(x),y,4.5,'#0b1724')+dot(tx(x),y,3.3,stroke)
+   }
+  }
+ });
+ // Both distances share the clock midpoint. Keep labels outside the
+ // bracket when a small or negative hold window leaves no room inside.
+ function distance(time,y,label){
+  if(!inside(time)||!inside(0))return;
+  const a=Math.min(tx(0),tx(time)),b=Math.max(tx(0),tx(time)),width=label.length*6.8+10;
+  const x=b-a>width+7?(a+b)/2:b+width+10<left+w?b+width/2+8:a-width/2-8;
+  const color=main.passed?pass:fail;
+  const tick=p=>line(p,y-4,p,y+4,color,1.25);
+  return line(a,y,b,y,color,1.1)+tick(a)+tick(b)+rect(x-width/2,y-8,width,16,'#142c39','none','rx="3"')+
+   text(x,y+4,label,color,11,'middle')
+ }
+ b+=distance(main.dataPs,top+h+13,(state.key.startsWith('setup')?'Setup ':'Hold ')+main.margin+' ps')||'';
+ b+=distance(main.delay,top+3*h-13,'CLK → Q '+(main.delay??0).toFixed(2)+' ps')||'';
+ for(const x of new Set([wave.mark,wave.cursor])){
+  if(x==null)continue;
+  const t=x+timingStart;
+  if(!inside(t))continue;
+  const px=tx(t);
+  b+=line(px,top,px,bottom,white,1,'stroke-dasharray="4 3"');
+  $('pos').textContent=t.toFixed(2)+' ps';
+  let sample='<b>'+t.toFixed(2)+' ps</b>'+(wave.mark==null?'':'<span>Δ '+Math.abs(wave.mark-x).toFixed(2)+' ps</span>');
+  for(const p of traces){
+   const row=sampleAt(p.trace,t);
+   rows.forEach(([col,,color],i)=>{if(col!==3||p===main)b+=dot(px,ty(i,row[col]),3.5,col===3?clk:p.passed?pass:fail)});
+   sample+='<div class="field">'+(p.passed?'PASS':'FAIL')+'<b>D '+row[1].toFixed(3)+' · Q '+row[2].toFixed(3)+' V</b></div>'
+  }
+  if($('sample'))$('sample').innerHTML=sample
+ }
+ return b+'</g>'
+}
 function wavePlot(){
  const r=ui.results(),{main,other,postOnly}=traces(r,s.waveSource);
+ if(s.timingView&&r.timing?.pre){
+  if($('sample'))$('sample').replaceChildren();
+  return timingPlot(r.timing,s.timingView)
+ }
  const comparing=s.sweepView&&r.sweep?.keys;
  const outputs=comparing?cornerTracks(r.sweep,s.sweepView):
   [{key:postOnly?'post':'pre',color:postOnly?pink:amber,sim:main}];

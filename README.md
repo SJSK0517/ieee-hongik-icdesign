@@ -10,6 +10,7 @@
 | 회로도와 레이아웃 비교 | Netgen LVS | 핀, 연결, 소자 속성 비교 및 오류 위치 추적 |
 | Post-layout | Magic, ngspice | 기생 커패시턴스를 포함한 파형 및 지연 비교 |
 | PVT 비교 | SKY130A, ngspice | 공정·전압·온도를 조합한 파형, 지연과 전압 범위, CSV 및 원본 ZIP |
+| DFF Setup / Hold | ngspice | D 상승·하강별 시간 한계, 통과·실패 파형 및 CLK → Q 지연 |
 
 ## 학생용 Docker 시험판
 
@@ -22,7 +23,9 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 
 학생 PC에 별도 Ubuntu 배포판을 설치할 필요가 없습니다. 기본 WSL 2 방식에는 [Windows의 WSL 2와 하드웨어 가상화](https://docs.docker.com/desktop/setup/install/windows-install/)가 필요합니다. [Docker의 WSL 안내](https://docs.docker.com/desktop/features/wsl/)를 참고하세요.
 
-0.14.0의 [PVT 비교](studio/README.md#pvt-sweep)에서 공정 코너, 전원 전압과 온도를 조합해 지연을 확인할 수 있습니다. [계층형 DFF](http://127.0.0.1:3000/#hier_dff/layout)에서 **PVT 비교 → 회로도 + 레이아웃 → 3 × 3 예시**를 누르고 우선 TT만 선택해 실행하세요. 오른쪽에서 VDD나 온도를 바꾸며 **Q ↑**와 **Q ↓**를 비교할 수 있습니다. **전체 조건 비교** 표에서 가장 빠른 파형과 느린 파형을 확대하거나 두 조건을 직접 선택하세요.
+0.15.0에서 [계층형 DFF](http://127.0.0.1:3000/#hier_dff/layout)를 열고 **Setup / Hold → 회로도 + 레이아웃 → 측정 실행**을 누르세요. D 상승과 하강에 대해 통과한 파형과 바로 옆 실패 파형을 비교할 수 있습니다. 기준은 [DFF 타이밍 실습](studio/README.md#setup--hold)을 참고하세요.
+
+[PVT 비교](studio/README.md#pvt-sweep)에서 공정 코너, 전원 전압과 온도를 조합해 지연을 확인할 수 있습니다. **PVT 비교 → 회로도 + 레이아웃 → 3 × 3 예시**를 누르고 우선 TT만 선택해 실행하세요. 오른쪽에서 VDD나 온도를 바꾸며 **Q ↑**와 **Q ↓**를 비교할 수 있습니다. **전체 조건 비교** 표에서 가장 빠른 파형과 느린 파형을 확대하거나 두 조건을 직접 선택하세요.
 
 같은 코너에서 회로도와 레이아웃의 출력 파형을 겹쳐 보려면 [Post-layout](studio/README.md#post-layout)을 실행하세요. 지연 표의 **Q ↑**를 눌러 50% VDD 교차점의 시간 차이를 확인할 수 있습니다.
 
@@ -47,7 +50,7 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
 
 ```sh
-python3 docker/package.py ../Hongik-IC-Lab-0.14.0-windows-amd64.zip
+python3 docker/package.py ../Hongik-IC-Lab-0.15.0-windows-amd64.zip
 ```
 
 - 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.

@@ -8,6 +8,7 @@ import pcell
 from hierarchy import pin_role
 import sequential
 import sweep
+import timing
 import os
 import re
 import subprocess
@@ -340,12 +341,11 @@ def capacitance(net,output):
     return {"count":count,"outputFf":round(sum(terms.values()),6),
             "terms":[[n,round(v,6)] for n,v in sorted(terms.items(),key=lambda pair:-pair[1])]}
 
-def simulate(work,c,net,post=False):
+def simulation_header(c,net):
     t=c["test"]
     v=t["vdd"]
     temp=t.get("temperature",27)
     number(temp,-40,125)
-    prefix="post." if post else ""
     match=re.search(r"^\.subckt design[ \t]+(.+)$",re.sub(r"\n\+", " ",net),re.M|re.I)
     require(match,"design 넷리스트의 포트를 확인하세요.")
     pins=match[1].split()
@@ -375,7 +375,6 @@ def simulate(work,c,net,post=False):
                 level=v if role in ("high","power") else 0
                 sources.append(f"Vbias{i} port{i} 0 {level}")
     bias="\n".join(sources)
-    pulse=f"PULSE(0 {v} 1n {t['rise']}p {t['rise']}p 2n 4n)"
     subckt=re.sub(r'(?im)^\.end\s*$', '',net)
     bench=f"""SKY130A CMOS transient and DC
 .lib {TECH}/ngspice/sky130.lib.spice {t['corner']}
@@ -384,9 +383,19 @@ def simulate(work,c,net,post=False):
 XU {' '.join(nodes)} design
 {bias}
 """
+    return bench,signals
+
+def simulate(work,c,net,post=False):
+    t=c["test"]
+    v=t["vdd"]
+    prefix="post." if post else ""
+    bench,signals=simulation_header(c,net)
+    timed=t.get("bench") in sequential.MODES
+    complement="clock_b" in signals
     if timed:
         bench+=sequential.stimulus(t,complement,prefix)
     else:
+        pulse=f"PULSE(0 {v} 1n {t['rise']}p {t['rise']}p 2n 4n)"
         bench+=f"""VIN IN 0 {pulse}
 CL OUT 0 {t['load']}f
 .control
@@ -449,8 +458,11 @@ def catalog(folder):
                 continue
     return cells
 
-def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temperatures=None,progress=None):
+def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temperatures=None,progress=None,options=None):
     validate(c)
+    measuring=mode in ("timing","timing_post")
+    if measuring:
+        cfg=timing.settings(c["test"],{} if options is None else options,CORNERS)
     sweeping=mode in ("sweep","sweep_post")
     if sweeping:
         if corners is None:
@@ -468,8 +480,8 @@ def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temp
         validate(child)
     sch,children=pcell.expand(c,children,False)
     mask,masks=pcell.expand(c,masks,True)
-    require(sweeping or mode in ("sim","drc","lvs","post","all"),"실행 모드 오류")
-    paired=mode in ("post","all","sweep_post")
+    require(measuring or sweeping or mode in ("sim","drc","lvs","post","all"),"실행 모드 오류")
+    paired=mode in ("post","all","sweep_post","timing_post")
     results={}
     def attempt(stage,fn):
         try:
@@ -478,7 +490,7 @@ def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temp
             results[stage]={"error":str(e)}
     if mode!="drc":
         net=attempt("net",lambda:netlist(work,sch,name,children))
-    if mode not in ("sim","sweep"):
+    if mode not in ("sim","sweep","timing"):
         drc=attempt("drc",lambda:extract(work,mask,masks,post=paired))
         if drc is not None:
             results["drc"]=drc
@@ -496,20 +508,26 @@ def run(work,c,mode,name="design",library=None,*,corners=None,voltages=None,temp
         value=attempt("lvs",lvs)
         if value:
             results["lvs"]=value
-    if sweeping:
+    if sweeping or measuring:
+        stage="timing" if measuring else "sweep"
         if not net or (paired and not results["lvs"].get("match")):
             (work/"post.spice").unlink(missing_ok=True)
-            results["sweep"]={"skipped":"넷리스트와 LVS 결과를 확인하세요."}
+            results[stage]={"skipped":"넷리스트와 LVS 결과를 확인하세요."}
         else:
-            def compare_corners():
+            def characterize():
                 physical=None
                 if paired:
                     output=next((p[0] for p in c["pins"] if pin_role(p,c["test"])=="probe"),"")
                     physical,_=post_deck(work,output)
+                if measuring:
+                    decks={"pre":net}
+                    if paired:
+                        decks["post"]=physical
+                    return timing.run(work,c,cfg,decks,simulation_header,invoke,progress)
                 return sweep.run(work,c,axes,net,physical,simulate,progress)
-            value=attempt("sweep",compare_corners)
+            value=attempt(stage,characterize)
             if value:
-                results["sweep"]=value
+                results[stage]=value
         return results
     if mode=="sim" or paired:
         if net:

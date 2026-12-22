@@ -35,6 +35,14 @@ def run(name):
         if proc.returncode or "KLayout GDS OK" not in proc.stdout:
             raise RuntimeError("KLayout readback failed")
     if name=="hier_dff":
+        with tempfile.TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            data=engine.run(work,lib[name],"timing",name,lib,options={"step":8})["timing"]
+            cases=data["pre"]["cases"]
+            assert len(cases)==4 and all(c["status"]=="bounded" and c["safe"]-c["fail"]==8
+                                         for c in cases.values())
+            assert (work/"timing.zip").is_file()
+            print(name,"Setup / Hold", {k:c["safe"] for k,c in cases.items()})
         # Work only on the in-memory copy of the packaged sample.
         lib[name]["rects"].remove(["metal2",2946,518,3414,562])
         with tempfile.TemporaryDirectory() as tmp:

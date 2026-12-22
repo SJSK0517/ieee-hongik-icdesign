@@ -16,6 +16,7 @@ import {lvsDebug} from './ui/lvs.js';
 import {points,sampleAt,timingRows,timingWindow,traces} from './ui/wave.js';
 import {cornerMetrics,cornerTracks,sweepView,cornerColors} from './ui/corners.js';
 import {plan,extremes,resultsTable,sliceKeys} from './ui/pvt.js';
+import {timingView,timingChoice,timingTools,captureWindow,timingStart,timingSpan} from './ui/timing.js';
 import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -156,6 +157,42 @@ test('global PVT extrema exclude failures and missing crossings on the chosen si
   assert.equal(cornerMetrics(s,view,1.8)[0].span,8);
   const table=resultsTable(s,view,cornerMetrics(s,view,1.8),{by:'0',dir:1});
   assert.equal((table.match(/data-pvt-focus=/g)||[]).length,12)
+});
+test('timing viewer keeps adjacent signed trials and the two sources distinct',()=>{
+  const result={pre:{cases:{}},post:{cases:{}}};
+  for(const [source,margin] of [['pre',-28],['post',10]]){
+    result[source].cases.hold_rise={safe:margin,fail:margin-2,trials:[
+      {margin:margin-2,passed:false},{margin,passed:true},{margin:1024,passed:true}]}
+  }
+  const state=timingView(result);state.key='hold_rise';
+  assert.equal(state.side,'post');
+  let selected=timingChoice(result,state);
+  assert.equal(selected.main.margin,10);assert.equal(selected.other.margin,8);
+  state.side='pre';selected=timingChoice(result,state);
+  assert.equal(selected.main.margin,-28);assert.equal(selected.other.margin,-30);
+  state.margin=-30;selected=timingChoice(result,state);
+  assert.equal(selected.main.passed,false);assert.equal(selected.other,null);
+  state.margin=0;result.pre.cases.hold_rise.trials.push({margin:0,passed:true});
+  assert.equal(timingChoice(result,state).main.margin,0)
+});
+test('timing focus frames D, clock and both Q edges without clipping at sweep limits',()=>{
+  const full=captureWindow({dataPs:0,delay:null},null,true);
+  assert.deepEqual(full,{lo:0,span:timingSpan});
+  for(const dataPs of [-1024,0,1024]){
+    const {lo,span}=captureWindow({dataPs,delay:259},{dataPs:dataPs+2,delay:840},false);
+    for(const t of [dataPs,dataPs+2,0,259,840]){
+      assert(t>=lo+timingStart&&t<=lo+timingStart+span)
+    }
+    assert(lo>=0&&lo+span<=timingSpan)
+  }
+});
+test('an unresolved limit presents a measured trial without a made-up pass/fail pair',()=>{
+  const trials=[{margin:1024,delay:null,reason:'miss',passed:false}];
+  const r={pre:{cases:{setup_rise:{trials,status:'invalid',safe:null,fail:null}}}};
+  const state=timingView(r);
+  assert.equal(timingChoice(r,state).main,trials[0]);
+  assert.equal(timingChoice(r,state).other,undefined);
+  assert(!timingTools(r,state).includes('data-tpoint'))
 });
 test('pin rename follows both views and preserves the legacy role',()=>{
   const c=cell();
