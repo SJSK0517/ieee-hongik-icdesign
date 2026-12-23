@@ -18,7 +18,25 @@ import {cornerMetrics,cornerTracks,sweepView,cornerColors} from './ui/corners.js
 import {plan,extremes,resultsTable,sliceKeys} from './ui/pvt.js';
 import {currentTiming,timingView,timingChoice,timingTools,captureWindow,timingStart,timingSpan,titles} from './ui/timing.js';
 import {gridComplete,gridOrder,gridReport} from './ui/timingGrid.js';
-import {parseTableAxis,arcValue,arcRange,tableComplete} from './ui/characterize.js';
+import {parseTableAxis,arcValue,arcRange,tableComplete,libertyPanel} from './ui/characterize.js';
+
+test('Liberty distinguishes saved, verified, unavailable and failed models',()=>{
+  const saved=libertyPanel('inv',null,false);
+  assert.match(saved,/data-arc-liberty/);
+  assert.doesNotMatch(saved,/\.lib|opensta.zip/);
+  const pre={status:'verified',grid:25,midpoints:16,maxError:.000024};
+  const post={status:'failed',message:'<invalid>'};
+  const view=libertyPanel('dff',{pre,post},true);
+  assert.match(view,/OpenSTA.*25.*16.*0\.000024 ps/);
+  assert.match(view,/Setup\/Hold/);
+  assert.match(view,/&lt;invalid&gt;/);
+  assert.match(view,/\/download\/dff\/pre\.lib/);
+  assert.match(view,/\/download\/dff\/opensta.zip/);
+  assert.doesNotMatch(view,/post\.lib/);
+  const offline=libertyPanel('inv',{pre:{status:'unverified',message:'OpenSTA 미설치'}},false);
+  assert.match(offline,/미설치/);
+  assert.doesNotMatch(offline,/통과/);
+});
 import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,

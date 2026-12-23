@@ -51,7 +51,15 @@
 #arcTable .arc-detail th:first-child{text-align:left}
 #arcTable .arc-detail th button{font-size:12px;background:transparent;border:none;padding:0}
 #arcTable .arc-detail tr.arc-selected :is(td,th){background:#eaf3ff;color:#1357a8}
+#arcTable .arc-lib{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:11px 13px;border-radius:8px;background:#f0f5fb;font-size:12px;color:var(--muted)}
+#arcTable .arc-lib>div{margin-right:auto;overflow-wrap:anywhere}
+#arcTable .arc-lib b{font-size:15px;color:var(--ink);margin-right:7px}
+#arcTable .arc-lib strong{color:#08735d}
+#arcTable .arc-lib small{display:block;font-size:12px}
+#arcTable .arc-lib a{text-decoration:none;color:var(--accent);border-color:#c9daef}
+#arcTable .arc-lib .arc-error{color:#a23b23}
 #arcTable .arc-footer{border-top:1px solid var(--border);padding-top:15px;flex-wrap:wrap}
+#arcTable .arc-lib+.arc-footer{border-top:none}
 #arcTable .arc-footer span{font-size:12px;color:var(--muted);margin-right:auto}
 #arcTable .arc-footer a{background:#ebf3ff;border-color:transparent;color:#0e57ab;text-decoration:none}
 #arcTable .arc-footer b{font-size:13px}
@@ -66,6 +74,10 @@
 @media(max-height:770px){
  #arcTable{padding-block:15px}
  #arcTable .arc-main{margin:13px 0}
+ #arcTable .arc-axis{margin-top:6px}
+ #arcTable [data-arc-point]{height:34px}
+ #arcTable .arc-scale{margin-block:7px}
+ #arcTable .arc-lib{padding-block:8px}
  #arcTable .arc-plot svg{max-height:176px}
  #arcTable .arc-tabs button{padding-block:7px}
  #arcTable .arc-info{margin:3px 0 11px}

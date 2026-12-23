@@ -12,19 +12,20 @@
 | PVT 비교 | SKY130A, ngspice | 공정·전압·온도를 조합한 파형, 지연과 전압 범위, CSV 및 원본 ZIP |
 | DFF Setup / Hold | ngspice | D 상승·하강별 통과·실패 파형, CLK → Q 지연과 PVT별 최악 조건 |
 | Slew × Load | ngspice | 출력 상승·하강 지연 및 전이 시간의 2차원 표, 셀별 파형, 오프라인 HTML |
+| Liberty | OpenSTA | 회로도·레이아웃별 단일 경로 NLDM, 측정점·보간점 대조 및 재현용 ZIP |
 
 ## 학생용 Docker 시험판
 
 Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다. **이미지가 든 실습용 ZIP**을 전부 풀고 `Start_Design_Environment.bat`를 더블클릭하면 [실습 화면](http://127.0.0.1:3000/)이 열립니다. 실습 후 Ctrl+S로 저장하고 `Stop_Design_Environment.bat`로 종료합니다. [실습 시작 안내](docker/STUDENT.md)를 참고하세요.
 
-- Xschem, ngspice, Magic, Netgen LVS, KLayout과 SKY130A 소자 모델을 이미지에 포함합니다. 웹 편집기를 사용하며 KLayout은 GDS 확인에 배치 모드로 사용합니다.
+- Xschem, ngspice, Magic, Netgen LVS, KLayout, OpenSTA와 SKY130A 소자 모델을 이미지에 포함합니다. 웹 편집기를 사용하며 KLayout은 GDS 확인에 배치 모드로 사용합니다.
 - 한 Docker 환경에 실습 라이브러리 하나를 둡니다. `hongik-ic-lab-student` 볼륨의 `/work/cells`와 `/work/results`가 컨테이너 교체 후에도 남습니다. 예제는 처음에만 복사합니다. 기존 WSL 작업 폴더와는 분리됩니다.
 - **이름 변경**은 상위 셀의 회로도와 레이아웃을 함께 갱신합니다. **삭제**한 셀은 **휴지통**에서 복원할 수 있습니다. **설계 셀 내보내기**로 저장된 셀 전체를 백업하세요.
 - 이 문서 아래의 예제 링크는 WSL용입니다. Docker에서는 포트 번호를 `8766`에서 `3000`으로 바꾸면 같은 예제가 열립니다.
 
 학생 PC에 별도 Ubuntu 배포판을 설치할 필요가 없습니다. 기본 WSL 2 방식에는 [Windows의 WSL 2와 하드웨어 가상화](https://docs.docker.com/desktop/setup/install/windows-install/)가 필요합니다. [Docker의 WSL 안내](https://docs.docker.com/desktop/features/wsl/)를 참고하세요.
 
-0.17.0에서 [멀티핑거 인버터](http://127.0.0.1:3000/#finger_inv/layout)를 열고 **Slew × Load → 회로도 + 레이아웃 → 3 × 3 → 타이밍 표 생성**을 누르세요. 표에서 입력 전이 50 ps, 부하 20 fF를 선택하고 **차이 Δ**로 바꾸면 같은 입력으로 구동한 두 출력 파형을 비교할 수 있습니다. [타이밍 표 실습](studio/README.md#slew--load)에서 측정 기준과 내보내기 형식을 확인하세요.
+0.18.0에서 [멀티핑거 인버터](http://127.0.0.1:3000/#finger_inv/layout)를 열고 **Slew × Load → 회로도 + 레이아웃 → 3 × 3 → 타이밍 표 생성**을 누르세요. 표에서 입력 전이 50 ps, 부하 20 fF를 선택하고 **차이 Δ**로 바꾸면 두 출력 파형을 비교할 수 있습니다. **OpenSTA 통과**를 확인하고 **레이아웃 .lib**와 **검증 ZIP**을 내려받으세요. [Liberty 실습](studio/README.md#liberty와-opensta)에서 측정 범위와 검증 방법을 확인하세요.
 
 [계층형 DFF](http://127.0.0.1:3000/#hier_dff/layout)를 열고 **Setup / Hold → PVT 일괄 측정 → 회로도 + 레이아웃 → 일괄 측정 실행**을 누르세요. 공정·전압·온도를 최대 45조건까지 조합합니다. D 상승과 하강에서 각각 가장 큰 Setup과 Hold 값을 선택해 통과와 실패 파형을 비교하세요. [DFF 타이밍 실습](studio/README.md#setup--hold)에서 단일 조건 측정과 최악 조건 판정 기준을 확인할 수 있습니다.
 
@@ -53,7 +54,7 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
 
 ```sh
-python3 docker/package.py ../Hongik-IC-Lab-0.17.0-windows-amd64.zip
+python3 docker/package.py ../Hongik-IC-Lab-0.18.0-windows-amd64.zip
 ```
 
 - 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.

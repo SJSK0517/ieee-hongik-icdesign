@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import engine
+import liberty
 
 
 def run(name):
@@ -59,7 +60,7 @@ def run(name):
             top=next(r for r in lvs["debug"] if r["cells"]==["design","design"])
             assert any(set(b)=={"XSLAVE/D","XMASTER/Q"} for a,b in top["badNets"]),top
             print(name,"LVS Debug detected disconnected latch pins")
-    if name=="finger_inv":
+    if name in ("finger_inv","hier_dff"):
         with tempfile.TemporaryDirectory() as tmp:
             work=Path(tmp)
             table=engine.run(work,lib[name],"table",name,lib,options={"slews":[30,100],"loads":[5,80]})["table"]
@@ -68,6 +69,11 @@ def run(name):
             assert table["pre"]["r0c0"]["fall"]["trigger"]=="rise"
             assert all((work/f"timingtable.{ext}").is_file() for ext in ("html","csv","zip"))
             print(name,"2 x 2 Slew x Load and offline report OK")
+            model=liberty.publish(work,name,lib[name],table)["pre"]
+            assert model["status"]=="verified" and model["grid"]==4 and model["midpoints"]==1,model
+            assert (work/"pre.lib").is_file() and (work/"opensta.zip").is_file()
+            print(name,"OpenSTA verification OK",model)
+    if name=="finger_inv":
         with tempfile.TemporaryDirectory() as tmp:
             work=Path(tmp)
             r=engine.run(work,lib[name],"sweep",name,lib,corners=["ff","ss"],

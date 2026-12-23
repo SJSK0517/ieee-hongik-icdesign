@@ -705,7 +705,14 @@ function configureTable(){
 function showTable(){
  const data=results().table;
  if(!data?.config)return;
- mountTable($('arcTable'),data,s.name,{close:()=>arcResults.close(),again:()=>{arcResults.close();configureTable()}});
+ mountTable($('arcTable'),data,s.name,{close:()=>arcResults.close(),again:()=>{arcResults.close();configureTable()},
+  liberty:s.results.liberty,verify:()=>{
+   arcResults.close();
+   wait(async()=>{
+    apply(await api('liberty',{name:s.name,revision:s.revision,tableId:s.tableId}));
+    showTable()
+   },'Liberty 생성 · OpenSTA 검증 중')
+  }});
  arcResults.showModal()
 }
 arcResults.onclose=()=>{$('arcTable').replaceChildren();$('arcTable').onclick=$('arcTable').onkeydown=null};
@@ -1740,7 +1747,7 @@ function inspector(){
   h+=block('검증 결과',Object.keys(titles).map(k=>info(titles[k],badge(k)[0])+note(r[k]?.error||r[k]?.skipped||r[k]?.detail||'')).join(''));
   if(r.post?.tran)h+=comparisonPanel(r);
   if(r.net?.error)h+=block('Xschem',note(r.net.error));
-  h+=block('내보내기',s.files.filter(f=>!dirty()&&/\.(sch|mag|gds|raw|spice|sym|zip)$/.test(f)).map(f=>'<p><a href="/download/'+s.name+'/'+f+'">'+f+' ↓</a></p>').join('')||note('먼저 설계를 실행하세요.'))
+  h+=block('내보내기',s.files.filter(f=>!dirty()&&/\.(sch|mag|gds|raw|spice|sym|lib|zip)$/.test(f)).map(f=>'<p><a href="/download/'+s.name+'/'+f+'">'+f+' ↓</a></p>').join('')||note('먼저 설계를 실행하세요.'))
  }
  if(r.lvs)h+=block('LVS <span class="badge '+badge('lvs')[1]+'">'+badge('lvs')[0]+'</span>',
   (s.view==='report'?'':note(r.lvs.error||r.lvs.detail))+'<button class="full" data-result="lvs">LVS Debug ↗</button>'+

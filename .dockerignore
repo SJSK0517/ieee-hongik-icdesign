@@ -3,6 +3,7 @@
 !docker/
 !docker/*.py
 !docker/build-eda.sh
+!docker/build-opensta.sh
 !docker/NOTICES.md
 !studio/
 !studio/*.py

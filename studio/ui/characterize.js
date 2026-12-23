@@ -59,7 +59,7 @@ function matrix(data,view,range){
   <div class="arc-scale"><span>${delta?'감소':'작음'}</span><i class="${delta?'arc-signed':''}"></i><span>${delta?'증가':'큼'}</span>
   <button data-arc-max ${range.count?'':'disabled'}>최대 ${fmt(range.max,delta)} ps ↗</button></div>
   <p>행은 ${data.bench==='dff'?'클록':'입력'} Slew (ps), 열은 외부 부하 (fF)입니다. 숫자를 누르거나 방향키로 이동해 파형을 확인하세요.</p>
-  <p>지연은 입력과 출력의 50% VDD 통과 시각 차이입니다. 전이 시간은 상승 시 20 → 80%, 하강 시 80 → 20% 구간입니다.</p></div>`
+  <p>지연은 50% VDD 통과 시각의 차이입니다. 전이 시간은 상승 20 → 80%, 하강 80 → 20% 기준입니다.</p></div>`
 }
 
 const palette={pre:'#ffc368',post:'#ff8caa',input:'#62e6d0'};
@@ -113,6 +113,25 @@ function detail(data,view){
   ${plot(data,view)}<table aria-label="선택한 조건"><thead><tr><th>측정 (ps)</th>${cols.map(s=>'<th>'+sides[s]+'</th>').join('')}</tr></thead><tbody>${text}</tbody></table></div>`
 }
 
+export function libertyPanel(name,info,dff){
+ const url='/download/'+esc(name)+'/';
+ const rows=['pre','post'].filter(k=>info?.[k]);
+ const ok=rows.map(k=>info[k]).filter(m=>m.status==='verified');
+ const links=rows.map(k=>{
+  const m=info[k],label=sides[k]+' .lib';
+  return m.status==='failed'?'':`<a download href="${url}${k}.lib">${label} ↓</a>`
+ }).join('');
+ const errors=rows.filter(k=>info[k].status!=='verified').map(k=>sides[k]+' · '+esc(info[k].message));
+ const check=ok.length?`<strong>OpenSTA 통과</strong> · ${ok.length}개 표 · 표당 측정점 ${ok[0].grid}개${ok[0].midpoints?' + 보간점 '+ok[0].midpoints+'개':''} · 최대 오차 ${Number(Math.max(...ok.map(m=>m.maxError)).toPrecision(3))} ps`:'';
+ const note=dff?'CLK ↑ → Q 지연·전이만 포함 · Setup/Hold 제외':'현재 조건의 입력 → 출력 지연·전이만 포함';
+ return `<section class="arc-lib" aria-label="Liberty">
+  <div><b>Liberty</b> ${check||(!info?'저장된 측정값으로 생성할 수 있습니다.':'')}
+   ${errors.map(msg=>'<div class="arc-error">'+msg+'</div>').join('')}
+   <small>${note} · 입력 용량·전력 제외</small></div>
+  ${links}${info?'<a download href="'+url+'opensta.zip">검증 ZIP ↓</a>':''}
+  <button data-arc-liberty>${info?'다시 검증':'생성 및 검증'}</button></section>`
+}
+
 export function mountTable(root,data,name,actions=null){
  const cfg=data.config,paired=!!data.post;
  const view={side:paired?'post':'pre',metric:0,key:''};
@@ -128,6 +147,7 @@ export function mountTable(root,data,name,actions=null){
    <div class="arc-source">${toggle}</div>${actions?'<button data-arc-close>닫기</button>':''}</div>
    <div class="arc-info"><b>${esc(name)}</b> · ${esc(data.source)} → ${esc(data.output)} · ${caption(data.bench,data.dataRamp)}${data.bias?' · '+esc(data.bias):''} · ${cfg.corner.toUpperCase()} · ${cfg.vdd} V · ${cfg.temp} °C</div>
    <div class="arc-tabs">${tabs}</div><div class="arc-main">${matrix(data,view,range)}${detail(data,view)}</div>
+   ${actions?.verify?libertyPanel(name,actions.liberty,data.bench==='dff'):''}
    <div class="arc-footer">${links}<span>${paired?'Δ = 레이아웃 − 회로도 · LVS 일치 · 기생 C 포함 · 배선 R 제외':'회로도 기준 · 외부 부하 포함'}</span>
     ${actions?'<button data-arc-again>조건 설정 · 다시 실행</button>':'<b>Hongik IC Lab</b>'}</div>`
  }
@@ -140,6 +160,7 @@ export function mountTable(root,data,name,actions=null){
   const d=e.target.closest('button')?.dataset;
   if(!d)return;
   if(d.arcClose!==undefined)return actions.close();
+  if(d.arcLiberty!==undefined)return actions.verify();
   if(d.arcAgain!==undefined)return actions.again();
   if(d.arcPoint)return select(d.arcPoint);
   if(d.arcMax!==undefined)return select(arcRange(data,view.side,view.metric).keys[0]);
