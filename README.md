@@ -11,6 +11,7 @@
 | Post-layout | Magic, ngspice | 기생 커패시턴스를 포함한 파형 및 지연 비교 |
 | PVT 비교 | SKY130A, ngspice | 공정·전압·온도를 조합한 파형, 지연과 전압 범위, CSV 및 원본 ZIP |
 | DFF Setup / Hold | ngspice | D 상승·하강별 통과·실패 파형, CLK → Q 지연과 PVT별 최악 조건 |
+| Slew × Load | ngspice | 출력 상승·하강 지연 및 전이 시간의 2차원 표, 셀별 파형, 오프라인 HTML |
 
 ## 학생용 Docker 시험판
 
@@ -23,7 +24,9 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 
 학생 PC에 별도 Ubuntu 배포판을 설치할 필요가 없습니다. 기본 WSL 2 방식에는 [Windows의 WSL 2와 하드웨어 가상화](https://docs.docker.com/desktop/setup/install/windows-install/)가 필요합니다. [Docker의 WSL 안내](https://docs.docker.com/desktop/features/wsl/)를 참고하세요.
 
-0.16.0에서 [계층형 DFF](http://127.0.0.1:3000/#hier_dff/layout)를 열고 **Setup / Hold → PVT 일괄 측정 → 회로도 + 레이아웃 → 일괄 측정 실행**을 누르세요. 공정·전압·온도를 최대 45조건까지 조합합니다. D 상승과 하강에서 각각 가장 큰 Setup과 Hold 값을 선택해 통과와 실패 파형을 비교하세요. [DFF 타이밍 실습](studio/README.md#setup--hold)에서 단일 조건 측정과 최악 조건 판정 기준을 확인할 수 있습니다.
+0.17.0에서 [멀티핑거 인버터](http://127.0.0.1:3000/#finger_inv/layout)를 열고 **Slew × Load → 회로도 + 레이아웃 → 3 × 3 → 타이밍 표 생성**을 누르세요. 표에서 입력 전이 50 ps, 부하 20 fF를 선택하고 **차이 Δ**로 바꾸면 같은 입력으로 구동한 두 출력 파형을 비교할 수 있습니다. [타이밍 표 실습](studio/README.md#slew--load)에서 측정 기준과 내보내기 형식을 확인하세요.
+
+[계층형 DFF](http://127.0.0.1:3000/#hier_dff/layout)를 열고 **Setup / Hold → PVT 일괄 측정 → 회로도 + 레이아웃 → 일괄 측정 실행**을 누르세요. 공정·전압·온도를 최대 45조건까지 조합합니다. D 상승과 하강에서 각각 가장 큰 Setup과 Hold 값을 선택해 통과와 실패 파형을 비교하세요. [DFF 타이밍 실습](studio/README.md#setup--hold)에서 단일 조건 측정과 최악 조건 판정 기준을 확인할 수 있습니다.
 
 [PVT 비교](studio/README.md#pvt-sweep)에서 공정 코너, 전원 전압과 온도를 조합해 지연을 확인할 수 있습니다. **PVT 비교 → 회로도 + 레이아웃 → 3 × 3 예시**를 누르고 우선 TT만 선택해 실행하세요. 오른쪽에서 VDD나 온도를 바꾸며 **Q ↑**와 **Q ↓**를 비교할 수 있습니다. **전체 조건 비교** 표에서 가장 빠른 파형과 느린 파형을 확대하거나 두 조건을 직접 선택하세요.
 
@@ -50,7 +53,7 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
 
 ```sh
-python3 docker/package.py ../Hongik-IC-Lab-0.16.0-windows-amd64.zip
+python3 docker/package.py ../Hongik-IC-Lab-0.17.0-windows-amd64.zip
 ```
 
 - 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.

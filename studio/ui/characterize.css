@@ -1,0 +1,78 @@
+.arc-offline{margin:0;background:#eff4fa;padding:3vh 1.6vw}
+.arc-offline #arcTable{margin:auto;box-shadow:0 10px 35px #17275218;border-radius:12px}
+#arcResults{padding:0;width:min(1130px,97vw);max-width:97vw;max-height:96dvh}
+#arcTable{--navy:#13263a;--ink:#19314d;--border:#dbe4ee;--muted:#576e84;--accent:#165bac;--mono:Consolas,'Courier New',monospace;
+ background:#fff;color:var(--ink);font:14px/1.5 "Segoe UI","Malgun Gothic",sans-serif;max-width:1130px;padding:23px 26px;letter-spacing:-.2px}
+#arcTable,#arcTable *{box-sizing:border-box}
+#arcTable :is(button,a){font:600 13px/1.45 "Segoe UI","Malgun Gothic",sans-serif;color:inherit;border:1px solid var(--border);border-radius:6px;background:white;padding:6px 12px;white-space:nowrap;cursor:pointer}
+#arcTable button:disabled{opacity:.5;cursor:default}
+#arcTable :is(button,a):hover:not(:disabled){background:#eaf2ff;color:#124b92}
+#arcTable button:focus-visible{outline:2px solid #257dca;outline-offset:1px}
+#arcTable .arc-top,#arcTable .arc-footer,#arcTable .arc-source,#arcTable .arc-heading,#arcTable .arc-scale{display:flex;align-items:center;gap:9px}
+#arcTable .arc-top h2{margin:0 auto 0 0;outline:0;font-size:20px}
+#arcTable .arc-top h2 span{font-size:16px;color:#547493;margin-left:7px}
+#arcTable .arc-source{padding:3px;gap:3px;background:#edf2f8;border-radius:7px}
+#arcTable .arc-source button{background:transparent;border:none;color:#526987}
+#arcTable .arc-source button[aria-pressed=true]{background:#fff;color:#104da1;box-shadow:0 1px 4px #18386219}
+#arcTable .arc-info{font-size:13px;color:var(--muted);margin:6px 0 16px;overflow-wrap:anywhere}
+#arcTable .arc-info b{color:var(--ink);font-family:var(--mono)}
+#arcTable .arc-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#arcTable .arc-tabs button{text-align:left;padding:10px 14px;font-size:14px}
+#arcTable .arc-tabs small{font:12px var(--mono);display:block;margin-top:4px;color:var(--muted)}
+#arcTable .arc-tabs button[aria-pressed=true]{background:#eaf3ff;color:#104da1;box-shadow:inset 0 -3px #2471cc;border-color:#bad5f5}
+#arcTable .arc-main{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(355px,1fr);gap:24px;margin:21px 0}
+#arcTable .arc-heading{justify-content:space-between;flex-wrap:wrap;gap:4px;margin-bottom:10px}
+#arcTable .arc-heading strong{font:600 15px var(--mono)}
+#arcTable .arc-heading span{font-size:12px;color:var(--muted)}
+#arcTable .arc-heading b{font:600 15px var(--mono);color:#1056a5}
+#arcTable .arc-axis{text-align:center;font-size:12px;color:var(--muted);margin:17px 0 3px}
+#arcTable .arc-scroll{overflow:auto;padding:2px}
+#arcTable table{width:100%;border-collapse:separate;border-spacing:3px;text-align:center;white-space:nowrap;font:13px var(--mono)}
+#arcTable .arc-matrix th{font-size:13px;padding:6px 3px}
+#arcTable .arc-matrix th:first-child{width:58px}
+#arcTable .arc-matrix td{padding:0}
+#arcTable [data-arc-point]{position:relative;width:100%;height:clamp(34px,5.7vh,57px);padding:5px;font:600 14px var(--mono);border:0}
+#arcTable [data-arc-point]:hover{outline:1px solid #315371;outline-offset:-1px}
+#arcTable [data-arc-point][aria-pressed=true]{box-shadow:0 0 0 2px #183659,inset 0 0 0 2px #fff}
+#arcTable .arc-bad{background:repeating-linear-gradient(45deg,#fff1ed 0 6px,#ffe4db 6px 8px);color:#9a3624}
+#arcTable .arc-heading .arc-error{color:#ae3143}
+#arcTable .arc-scale{margin:12px 4px;color:var(--muted);font-size:12px}
+#arcTable .arc-scale i{width:26%;height:8px;background:linear-gradient(to right,#eef5fc,#347ec9);border-radius:4px}
+#arcTable .arc-scale i.arc-signed{background:linear-gradient(to right,#447cd1,#f2f5fa,#ed763b)}
+#arcTable .arc-scale button{margin-left:auto;color:#1756a7;padding:5px 9px}
+#arcTable p{font-size:12px;color:var(--muted);margin:7px 3px 0;line-height:1.65;word-break:keep-all}
+#arcTable .arc-plot{background:#101e30;border-radius:8px;overflow:hidden;font:12px var(--mono)}
+#arcTable .arc-plot>div{display:flex;gap:14px;flex-wrap:wrap;padding:12px 15px 0;overflow-wrap:anywhere}
+#arcTable .arc-plot svg{display:block;width:100%;font-size:12px}
+#arcTable .arc-missing{padding:18px 15px;background:#fff1ec;color:#98391e;font-size:13px;overflow-wrap:anywhere;max-height:180px;overflow:auto;border-radius:7px}
+#arcTable .arc-detail table{border-spacing:0;margin-top:8px;text-align:right}
+#arcTable .arc-detail :is(th,td){padding:5px 7px;border-bottom:1px solid var(--border)}
+#arcTable .arc-detail th{font:600 12px/1.45 "Segoe UI","Malgun Gothic",sans-serif;color:var(--muted)}
+#arcTable .arc-detail th:first-child{text-align:left}
+#arcTable .arc-detail th button{font-size:12px;background:transparent;border:none;padding:0}
+#arcTable .arc-detail tr.arc-selected :is(td,th){background:#eaf3ff;color:#1357a8}
+#arcTable .arc-footer{border-top:1px solid var(--border);padding-top:15px;flex-wrap:wrap}
+#arcTable .arc-footer span{font-size:12px;color:var(--muted);margin-right:auto}
+#arcTable .arc-footer a{background:#ebf3ff;border-color:transparent;color:#0e57ab;text-decoration:none}
+#arcTable .arc-footer b{font-size:13px}
+@media(max-width:970px){
+ #arcTable{padding:16px}
+ #arcTable .arc-main{gap:14px;grid-template-columns:minmax(0,1fr) minmax(302px,.8fr)}
+ #arcTable .arc-tabs button{padding:8px}
+ #arcTable .arc-tabs small{font-size:11px}
+ #arcTable [data-arc-point]{font-size:12px}
+ #arcTable .arc-footer :is(button,a){padding-inline:6px}
+}
+@media(max-height:770px){
+ #arcTable{padding-block:15px}
+ #arcTable .arc-main{margin:13px 0}
+ #arcTable .arc-plot svg{max-height:176px}
+ #arcTable .arc-tabs button{padding-block:7px}
+ #arcTable .arc-info{margin:3px 0 11px}
+ #arcTable .arc-footer{padding-top:10px}
+}
+@media(max-width:700px){
+ #arcTable .arc-main{grid-template-columns:minmax(0,1fr)}
+ #arcTable .arc-top{flex-wrap:wrap}
+ #arcTable .arc-tabs{grid-template-columns:repeat(2,1fr)}
+}

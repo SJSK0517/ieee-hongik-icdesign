@@ -283,6 +283,27 @@ h2{margin-top:0}
 #actions #measureTiming:hover{background:#e8e5ff}
 #actions #measureTiming .badge{padding-inline:5px}
 #timingDialog{width:min(520px,95vw);max-height:96dvh}
+#actions #charTable{background:#e8f7f5;border:1px solid #b5e5de;color:#086457;margin-top:4px}
+#actions #charTable:hover{background:#d3f1eb}
+#actions #charTable span{white-space:nowrap}
+#arcDialog{width:min(530px,95vw);max-height:96dvh}
+#tableTitle{font-size:19px;margin:0}
+#tableTitle small{color:var(--muted);margin-left:6px;font-size:14px}
+#tableArc,#tableHint{color:#52657d;font-size:13px;word-break:keep-all}
+#tableForm fieldset{display:flex;gap:18px;margin:14px 0;border:0;padding:0}
+#tableForm :is(legend,b){font-size:13px;font-weight:700}
+#tableForm legend{margin-bottom:7px}
+#tableForm fieldset label{display:flex;gap:7px;align-items:center;cursor:pointer}
+#tableForm input[type=radio]{width:15px;height:15px;accent-color:var(--blue);margin:0}
+#tablePresets{display:flex;gap:7px;align-items:center;margin:16px 0 8px}
+#tablePresets b{margin-right:auto}
+#tablePresets button{color:#1758ac;padding:4px 12px;font-size:13px}
+#tableForm .arc-field{display:grid;grid-template-columns:117px 1fr;align-items:center;font-size:13px;font-weight:600;padding:8px 10px;background:#f3f7fb;gap:6px}
+#tableForm .arc-field input,#tableForm .timing-inputs :is(input,select){min-width:0;width:100%;padding:8px;font:14px var(--mono)}
+#tableForm .arc-field input{font-size:15px}
+#tableHint{line-height:1.65;font-size:12px}
+#tableCount{border-radius:6px;color:#146354;background:#e8f7f5;padding:10px;font-size:13px}
+#tableForm:has(#submitTable:disabled) #tableCount{background:#ffebeb;color:#a0333b}
 #timingForm .pvt-axis button{font-size:14px;padding:7px}
 #gridPresets,#gridFooter,.grid-guide{display:flex;align-items:center;gap:8px}
 #gridPresets{margin-bottom:8px;font-size:13px}

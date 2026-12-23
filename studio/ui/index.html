@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hongik IC Lab</title>
+<link rel="stylesheet" href="/characterize.css">
 <link rel="icon" href="/chip.svg"><link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -100,6 +101,36 @@
   </section>
  </aside>
 </main>
+<dialog id="arcDialog" aria-labelledby="tableTitle">
+ <form id="tableForm">
+  <h2 id="tableTitle">Slew × Load <small>Timing Table</small></h2>
+  <p id="tableArc"></p>
+  <fieldset>
+   <legend>해석 대상</legend>
+   <label><input type="radio" name="scope" value="table" checked>회로도</label>
+   <label><input type="radio" name="scope" value="table_post">회로도 + 레이아웃</label>
+  </fieldset>
+  <div class="timing-inputs">
+   <label>공정<select id="tableCorner"></select></label>
+   <label>VDD (V)<input id="tableVdd" type="number" min="1.2" max="1.98" step="any" required></label>
+   <label>온도 (°C)<input id="tableTemp" type="number" min="-40" max="125" step="any" required></label>
+  </div>
+  <div id="tablePresets"><b>측정 조건</b>
+   <button type="button" id="tableSmall">3 × 3</button>
+   <button type="button" id="tableLarge">5 × 5</button>
+  </div>
+  <label class="arc-field"><span id="tableSlewLabel">입력 Slew (ps)</span><input id="tableSlews" autocomplete="off" aria-describedby="tableHint"></label>
+  <label class="arc-field">출력 Load (fF)<input id="tableLoads" autocomplete="off" aria-describedby="tableHint"></label>
+  <p id="tableHint">Slew 5~500 ps, Load 0.1~1000 fF 범위에서 각각 1~7개를 쉼표로 구분하세요. 입력과 출력의 전이 시간은 20~80% VDD, 지연은 50% VDD를 기준으로 측정합니다.</p>
+  <div id="tableCount" role="status"></div>
+  <div class="cell-actions">
+   <button type="button" id="lastTable" hidden>이전 결과</button><div class="space"></div>
+   <button type="button" id="cancelTable">취소</button>
+   <button type="submit" id="submitTable" class="primary">타이밍 표 생성</button>
+  </div>
+ </form>
+</dialog>
+<dialog id="arcResults" aria-labelledby="arcTitle"><div id="arcTable"></div></dialog>
 <dialog id="sweepDialog" aria-labelledby="sweepTitle">
  <form id="sweepForm">
   <h2 id="sweepTitle">PVT 비교 <small>공정 · 전압 · 온도</small></h2>
@@ -231,6 +262,7 @@
 <p><b>Setup / Hold</b>는 상승 에지 DFF 전용입니다. D가 바뀌는 시각을 조절하며 CLK 상승에서 Q가 올바른 값을 캡처하는지 확인합니다. 기본값은 기준 CLK → Q 지연 대비 +10%까지 허용합니다. 시간차는 각 신호의 50% VDD 교차 기준입니다. Setup은 tCLK − tD, Hold는 tD − tCLK로 계산합니다.</p>
 <p>오른쪽 표에서 전이를 선택하면 통과한 파형과 인접한 실패 파형을 겹쳐 보여 줍니다. 위쪽 목록에서 개별 시험을 선택하거나 휠로 경계를 확대하세요. 음수 Hold는 CLK 전에 D가 바뀌어도 이전 값을 잡은 경우입니다. 추출 후 결과는 기생 C를 포함하고 배선 저항은 제외합니다.</p>
 <p><b>PVT 비교</b>에서 공정과 해석 대상을 선택하고 VDD와 온도를 쉼표로 구분해 입력하세요. 셀 기본값은 현재 VDD와 27 °C입니다. 레이아웃은 LVS 일치 후 기생 C를 반영합니다. 실행 중 중지를 누르면 현재 해석을 마친 뒤 중지합니다.</p>
+<p><b>Slew × Load</b>에서 입력 전이 시간과 출력 부하를 정하고 타이밍 표를 만드세요. DFF는 CLK ↑에서 Q까지, 래치와 TG는 열려 있을 때 입력에서 출력까지 측정합니다. 표에서 값을 누르면 파형이 열리고 HTML로 내려받으면 오프라인에서도 비교할 수 있습니다.</p>
 <p>오른쪽에서 공정, VDD, 온도 중 비교할 항목을 고르세요. 파형 위에서 회로도와 레이아웃을 전환하고 조건 이름으로 표시를 켜거나 끕니다. 전압이 다른 과도 파형은 각 VDD에 대한 비율로 표시합니다. 전체 조건 표에서 지연 최솟값과 최댓값을 누르거나 직접 두 줄을 골라 비교하세요. CSV에 모든 조건이 담깁니다.</p>
 <p><b>레이아웃</b>의 그리드 한 칸은 0.01 µm입니다. 오른쪽에서 레이어를 고른 뒤 드래그해 사각형을 그리세요. 포트는 선택 레이어 위를 클릭해 붙입니다. DRC 표시는 오른쪽 항목을 누르면 확대됩니다. 겹친 도형은 Alt+클릭으로 순환합니다.</p>
 <p><b>레이어</b>에서 이름을 눌러 그릴 레이어를 고릅니다. <b>표시</b>를 끄면 하위 셀의 같은 레이어까지 숨깁니다. <b>선택</b>을 끄면 보이는 도형을 통과해 뒤쪽을 선택할 수 있습니다. 인스턴스 경계는 별도 행에서 조절합니다. <b>현재만</b>은 작업 레이어만 표시하고 <b>초기화</b>는 모두 표시하고 선택을 허용합니다. 설정은 이 탭의 화면에만 적용되며 검증과 GDS에는 영향이 없습니다.</p>

@@ -62,6 +62,14 @@ def run(name):
     if name=="finger_inv":
         with tempfile.TemporaryDirectory() as tmp:
             work=Path(tmp)
+            table=engine.run(work,lib[name],"table",name,lib,options={"slews":[30,100],"loads":[5,80]})["table"]
+            assert all("error" not in item for item in table["pre"].values())
+            assert table["pre"]["r0c0"]["rise"]["delay"]<table["pre"]["r0c1"]["rise"]["delay"]
+            assert table["pre"]["r0c0"]["fall"]["trigger"]=="rise"
+            assert all((work/f"timingtable.{ext}").is_file() for ext in ("html","csv","zip"))
+            print(name,"2 x 2 Slew x Load and offline report OK")
+        with tempfile.TemporaryDirectory() as tmp:
+            work=Path(tmp)
             r=engine.run(work,lib[name],"sweep",name,lib,corners=["ff","ss"],
                          voltages=[1.62,1.98],temperatures=[-40,125])
             runs=r["sweep"]["pre"]

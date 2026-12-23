@@ -11,6 +11,7 @@ import {cornerColors,sourceName,sweepView,cornerTracks,failed,cornerMetrics,corn
 import {conditionName,grid,plan,extremes,resultsTable,sliceKeys,slicePanel,trackLabel} from './pvt.js';
 import {currentTiming,timingView,timingTools,timingPanel,timingSummary} from './timing.js';
 import {gridComplete,gridReport} from './timingGrid.js';
+import {mountTable,parseTableAxis,tableComplete} from './characterize.js';
 import {browserFor,markColors,toggleMarks} from './probe.js';
 import {lvsDebug} from './lvs.js';
 import {generateLayout} from './generate.js';
@@ -99,6 +100,7 @@ function openCell(name,initialView,stack=[]){
   if(initialView==='corners'&&s.results.sweep?.keys)showSweep();
   if(initialView==='timing'&&s.results.timing?.pre)showTiming();
   if(initialView==='timinggrid'&&s.results.timingGrid?.keys)showTimingGrid();
+  if(initialView==='table'&&s.results.table?.config)showTable();
   if(['symbol','layout'].includes(initialView))s.view=initialView;
   if(initialView==='probe'){s.probing=true;s.view='layout';s.tool='mark'}
   $('inspector').scrollTop=0
@@ -606,7 +608,7 @@ pvtProgress.oncancel=e=>e.preventDefault();
 async function simulateGrid({mode,corners,voltages,temperatures,points,total,options}){
  const {name,revision}=s,job=crypto.randomUUID(),paired=mode.endsWith('_post');
  const batch=options&&points;
- $('pvtRunning').textContent=batch?'Setup / Hold · PVT '+points.length+'조건':options?'Setup / Hold 측정 중':'PVT 해석 중';
+ $('pvtRunning').textContent=options?.slews?'Slew × Load 측정 중':batch?'Setup / Hold · PVT '+points.length+'조건':options?'Setup / Hold 측정 중':'PVT 해석 중';
  const stop=$('stopPvt'),step=$('pvtStep'),bar=$('pvtBar'),count=$('pvtDone');
  let active=true,timer,stopping=false,started;
  const duration=ms=>{
@@ -632,7 +634,9 @@ async function simulateGrid({mode,corners,voltages,temperatures,points,total,opt
    const p=await (await fetch('/sweep-progress',{cache:'no-store'})).json();
    if(active&&!stopping&&p.name===name&&p.revision===revision&&p.mode===mode&&p.total===total){
     stop.disabled=false;
-    if(batch){
+    if(options?.slews){
+     step.textContent=sourceName[p.source]+' · Slew '+options.slews[Number(p.corner)]+' ps · 부하 '+options.loads.length+'개'
+    }else if(batch){
      const [corner,v='v0',t='t0']=p.corner.split('_');
      const point={corner,vdd:voltages[Number(v.slice(1))],temp:temperatures[Number(t.slice(1))]};
      step.textContent=p.done===total?'파형과 결과표 저장 중':conditionName(point)+' · '+sourceName[p.source]
@@ -665,6 +669,67 @@ sweepForm.onsubmit=e=>{
   else if(!r.sweep?.keys)toast(r.sweep?.error||r.sweep?.skipped||'PVT 해석 결과를 확인하세요.');
   else showSweep()
  },'PVT 해석 준비 중')
+};
+const arcDialog=$('arcDialog'),tableForm=$('tableForm'),arcResults=$('arcResults');
+function tableSpec(){
+ const mode=tableForm.elements.scope.value,paired=mode==='table_post';
+ try{
+  const options={corner:$('tableCorner').value,vdd:$('tableVdd').valueAsNumber,temp:$('tableTemp').valueAsNumber,
+   slews:parseTableAxis($('tableSlews').value,'slews'),loads:parseTableAxis($('tableLoads').value,'loads')};
+  if(!$('tableVdd').validity.valid||!$('tableTemp').validity.valid)throw Error('VDD 1.2~1.98 V와 온도 −40~125 °C 범위를 확인하세요.');
+  const rows=options.slews.length,cols=options.loads.length,total=rows*(paired?2:1);
+  $('tableCount').textContent=rows+' × '+cols+' = '+rows*cols+'조건 · 총 '+total*cols+'회 과도 해석'+
+   (paired?' · LVS 일치 후 기생 C 반영':'')+(dirty()?' · 변경 내용 저장 후 실행':'');
+  $('submitTable').disabled=false;
+  return {mode,options,total}
+ }catch(e){
+  $('submitTable').disabled=true;$('tableCount').textContent=e.message
+ }
+}
+function tableInputs(slews,loads){
+ $('tableSlews').value=slews.join(', ');$('tableLoads').value=loads.join(', ');tableSpec()
+}
+function configureTable(){
+ const previous=results().table,cfg=previous?.config,t=s.cell.test,bench=t.bench||'dc';
+ const dff=bench==='dff',src=signalName(dff?'clock':'pulse');
+ const info={dc:'펄스 입력',tg:'EN = 1 · ENB = 0',d_latch:'CLK = 1 · 투명 상태',dff:'CLK ↑ · D 전체 전이 '+t.rise+' ps'};
+ $('tableArc').textContent=s.name+' · '+src+' → '+signalName('probe')+' · '+info[bench];
+ $('tableSlewLabel').textContent=(dff?'클록':'입력')+' Slew (ps)';
+ $('tableCorner').innerHTML=Object.keys(cornerColors).map(k=>'<option value="'+k+'">'+k.toUpperCase()+'</option>').join('');
+ $('tableCorner').value=cfg?.corner??t.corner;
+ $('tableVdd').value=cfg?.vdd??t.vdd;$('tableTemp').value=cfg?.temp??27;
+ tableForm.elements.scope.value=(cfg?previous.post:s.cell.labels?.length)?'table_post':'table';
+ $('lastTable').hidden=!cfg;
+ tableInputs(cfg?.slews??[10,50,200],cfg?.loads??[5,20,80]);arcDialog.showModal()
+}
+function showTable(){
+ const data=results().table;
+ if(!data?.config)return;
+ mountTable($('arcTable'),data,s.name,{close:()=>arcResults.close(),again:()=>{arcResults.close();configureTable()}});
+ arcResults.showModal()
+}
+arcResults.onclose=()=>{$('arcTable').replaceChildren();$('arcTable').onclick=$('arcTable').onkeydown=null};
+$('tableSmall').onclick=()=>tableInputs([10,50,200],[5,20,80]);
+$('tableLarge').onclick=()=>tableInputs([10,30,50,100,200],[5,10,20,40,80]);
+$('cancelTable').onclick=()=>arcDialog.close();
+$('lastTable').onclick=()=>{arcDialog.close();showTable()};
+tableForm.oninput=tableSpec;
+tableForm.onsubmit=e=>{
+ e.preventDefault();
+ const spec=tableSpec();
+ if(!spec||s.busy)return;
+ arcDialog.close();
+ wait(async()=>{
+  await save();
+  const data=await simulateGrid(spec);
+  if(data.stopped){toast('타이밍 표 생성을 중지했습니다. 이번 측정은 저장하지 않았습니다.');return}
+  apply(data);
+  const r=s.results;
+  if(r.net?.error){showReport('xschem.log');toast(r.net.error)}
+  else if(spec.mode==='table_post'&&!r.lvs?.match)openLvs();
+  else if(!r.table?.config)toast(r.table?.error||r.table?.skipped||'타이밍 표를 생성하지 못했습니다.');
+  else showTable()
+ },'타이밍 표 준비 중')
 };
 const timingDialog=$('timingDialog'),timingForm=$('timingForm');
 const gridDialog=$('timingGridDialog');
@@ -1104,6 +1169,9 @@ function library(){
  const errors=sweep?.keys?.some(k=>failed(sweep.pre[k])||sweep.post&&failed(sweep.post[k]));
  $('actions').insertAdjacentHTML('beforeend','<button id="cornerSweep" data-sweep="config" aria-haspopup="dialog" title="공정 코너 비교 · PVT Sweep"><span>PVT 비교<small>공정 · 전압 · 온도</small></span>'+
   (sweep?.keys?'<b class="badge '+(errors?'bad':'good')+'">'+(errors?'확인':sweep.keys.length+'개')+'</b>':'<b class="badge">＋</b>')+'</button>');
+ const table=results().table,complete=tableComplete(table);
+ $('actions').insertAdjacentHTML('beforeend','<button id="charTable" aria-haspopup="dialog"><span>Slew × Load<small>Timing Table</small></span>'+
+  (table?'<b class="badge '+(complete?'good':'bad')+'">'+(complete?table.config.slews.length+'×'+table.config.loads.length:'확인')+'</b>':'<b class="badge">＋</b>')+'</button>');
  if(s.cell.test.bench==='dff'){
   const r=results().timing,ok=r?.pre&&[r.pre,r.post].filter(Boolean).every(d=>Object.values(d.cases).every(c=>c.status==='bounded'));
   const batch=results().timingGrid,done=batch?gridComplete(batch):ok;
@@ -1112,7 +1180,7 @@ function library(){
  }
  $('files').innerHTML=!s.files.length||dirty()?'<p class="detail">실행 후 파일이 표시됩니다.</p>':s.files.map(f=>{
   const a='<a href="/download/'+s.name+'/'+f+'" title="'+f+' 다운로드" download>↓</a>';
-  return '<div class="entry">'+(/\.(raw|gds|zip)$/.test(f)?'<a style="width:100%;justify-content:start;font:12px var(--mono)" href="/download/'+s.name+'/'+f+'">'+f+'</a>':'<button data-log="'+f+'" class="'+(s.view==='report'&&s.log===f?'on':'')+'">'+f+'</button>')+a+'</div>'
+  return '<div class="entry">'+(/\.(raw|gds|zip|html)$/.test(f)?'<a style="width:100%;justify-content:start;font:12px var(--mono)" href="/download/'+s.name+'/'+f+'">'+f+'</a>':'<button data-log="'+f+'" class="'+(s.view==='report'&&s.log===f?'on':'')+'">'+f+'</button>')+a+'</div>'
  }).join('')
 }
 const btn=(k,t,on)=>'<button data-tool="'+k+'" class="'+(on?'on':'')+'">'+t+'</button>';
@@ -1709,6 +1777,7 @@ document.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el||s.busy)return;
  const d=el.dataset;
  if(d.timing==='config'){configureTiming();return}
+ if(el.id==='charTable'){configureTable();return}
  if(d.timing==='show'){showTiming();return}
  if(d.timing==='grid'){showTimingGrid();return}
  if(inTiming()&&(d.timing||d.tcase||d.tside||d.tpoint!==undefined)){selectTiming(d);return}
@@ -1878,7 +1947,7 @@ document.addEventListener('change',e=>{
  }
 });
 document.addEventListener('keydown',e=>{
- if(cellDialog.open||sweepDialog.open||pvtDialog.open||timingDialog.open||gridDialog.open){
+ if(cellDialog.open||sweepDialog.open||pvtDialog.open||timingDialog.open||gridDialog.open||arcDialog.open||arcResults.open){
   if((e.ctrlKey||e.metaKey)&&e.code==='KeyS')e.preventDefault();
   return
  }
@@ -1948,7 +2017,7 @@ document.addEventListener('keydown',e=>{
 });
 setup(s,{mark,change,allowDrawing,routeStatus,finishPath,placeVia,addRuler,readRuler,selected,tool,results,toast,addPin,copy,signalName,descend,place,currentSymbol});
 function fromLink(){
- const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|corners|timing|timinggrid|symbol|layout|probe))?$/);
+ const entry=location.hash.match(/^#([A-Za-z][A-Za-z0-9_]{0,31})(?:\/(wave|corners|timing|timinggrid|table|symbol|layout|probe))?$/);
  openCell(entry?.[1]||'inv',entry?.[2])
 }
 window.addEventListener('hashchange',fromLink);

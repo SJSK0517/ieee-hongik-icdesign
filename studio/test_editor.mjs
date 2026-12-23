@@ -18,6 +18,7 @@ import {cornerMetrics,cornerTracks,sweepView,cornerColors} from './ui/corners.js
 import {plan,extremes,resultsTable,sliceKeys} from './ui/pvt.js';
 import {currentTiming,timingView,timingChoice,timingTools,captureWindow,timingStart,timingSpan,titles} from './ui/timing.js';
 import {gridComplete,gridOrder,gridReport} from './ui/timingGrid.js';
+import {parseTableAxis,arcValue,arcRange,tableComplete} from './ui/characterize.js';
 import {generateLayout} from './ui/generate.js';
 import {
   cellUsers,cellDraft,cellNameError,suggestCellName,canPlace,instancePins,instanceName,assignRole, checkName, clipboard, handles, moveItems, offsetRect,
@@ -159,6 +160,29 @@ test('global PVT extrema exclude failures and missing crossings on the chosen si
   const table=resultsTable(s,view,cornerMetrics(s,view,1.8),{by:'0',dir:1});
   assert.equal((table.match(/data-pvt-focus=/g)||[]).length,12)
 });
+test('slew and load axes are sorted, finite, unique and bounded independently',()=>{
+  assert.deepEqual(parseTableAxis('500, 30 5','slews'),[5,30,500]);
+  assert.deepEqual(parseTableAxis('1000, .1, 2.5','loads'),[.1,2.5,1000]);
+  for(const value of ['','10,','10 10.0','Infinity','-9','0','502','5,6,7,8,9,10,11,12','50p'])
+    assert.throws(()=>parseTableAxis(value,'slews'));
+  for(const value of ['.099','1001','10 fF'])assert.throws(()=>parseTableAxis(value,'loads'))
+});
+
+test('four timing tables keep source and sign, ignore missing values and retain ties',()=>{
+  const row=(a,b,c,d)=>({rise:{delay:a,transition:c},fall:{delay:b,transition:d}});
+  const t={config:{},pre:{a:row(2,1,5,4),b:row(4,0,2,1),c:{error:'no edge'}},
+    post:{a:row(-1,3,10,0),b:row(1,2,3,3),c:row(10,7,11,2)}};
+  assert.deepEqual([0,1,2,3].map(i=>arcValue(t,'a','delta',i)),[-3,2,5,-4]);
+  assert.equal(arcValue(t,'c','delta',1),null);
+  assert.equal(arcValue(t,'a','post',3),0);
+  assert.equal(arcRange(t,'post',2).max,11);
+  assert.deepEqual(arcRange(t,'delta',0),{max:-3,min:-3,keys:['a','b'],count:2});
+  assert.equal(tableComplete(t),false);
+  delete t.post;
+  assert.deepEqual(arcRange(t,'delta',2),{max:null,min:null,keys:[],count:0});
+  t.pre.c=row(0,0,0,0);assert.equal(tableComplete(t),true)
+});
+
 test('PVT timing sorts signed constraints and puts unavailable entries last in either direction',()=>{
   const keys=['tt','ss','ff','sf'];
   const row=safe=>({cases:{hold_rise:{safe}}});
