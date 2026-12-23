@@ -13,7 +13,7 @@ import {spacingGap,spacingChecker} from './ui/spacing.js';
 import {layoutNets} from './ui/connectivity.js';
 import {connections,browserFor,probeAt,toggleMarks} from './ui/probe.js';
 import {lvsDebug} from './ui/lvs.js';
-import {points,sampleAt,timingRows,timingWindow,traces} from './ui/wave.js';
+import {points,sampleAt,timingRows,timingWindow,traces,windowFor,zoomWindow,crossings,atSignal,difference} from './ui/wave.js';
 import {cornerMetrics,cornerTracks,sweepView,cornerColors} from './ui/corners.js';
 import {plan,extremes,resultsTable,sliceKeys} from './ui/pvt.js';
 import {currentTiming,timingView,timingChoice,timingTools,captureWindow,timingStart,timingSpan,titles} from './ui/timing.js';
@@ -46,6 +46,36 @@ import {
 const cell = () => JSON.parse(readFileSync(new URL('./cells/inv.json',import.meta.url)));
 const ref = (key,i) => ({key,i});
 
+test('wave zoom preserves the point under the mouse and limits scrolling to the axis',()=>{
+  const full={lo:0,span:12};
+  const zoom=zoomWindow(full,12,4,.75);
+  assert.deepEqual(zoom,{lo:6.75,span:3});
+  assert.equal(zoom.lo+zoom.span*.75,9);
+  assert.deepEqual(windowFor(12,-1,3),{lo:0,span:3});
+  assert.deepEqual(windowFor(12,20,3),{lo:9,span:3});
+  assert.deepEqual(zoomWindow(zoom,12,.05,.75),full);
+  assert.equal(windowFor(12,1,0).span,.04)
+});
+test('wave cursors distinguish negative timing, signed delta, frequency, and DC volts',()=>{
+  assert.deepEqual(difference(-25,15,'ps'),{delta:40,unit:'ps',ghz:25});
+  assert.deepEqual(difference(2.5,1.5,'ns'),{delta:-1000,unit:'ps',ghz:1});
+  assert.deepEqual(difference(1.5,.75,'V'),{delta:-.75,unit:'V'});
+  assert.equal(difference(0,0,'ns').ghz,null);
+  assert.equal(difference(null,1,'ps'),null)
+});
+test('measurement interpolation never extrapolates a shorter DC sweep',()=>{
+  const signal={rows:[[0,0,1.6],[.5,.5,1.2],[1.6,1.6,0]],col:2};
+  assert.equal(atSignal(signal,.25),1.4);
+  assert.equal(atSignal(signal,0),1.6);
+  assert.equal(atSignal(signal,1.6),0);
+  for(const x of [null,-.1,1.61])assert.equal(atSignal(signal,x),null)
+});
+test('50 percent seek detects both directions, skips tangencies and disambiguates a plateau',()=>{
+  const rows=[[-4,0],[-2,2],[0,1],[1,1],[3,0],[4,1],[5,0],[7,2]];
+  assert.deepEqual(crossings(rows,1,1),[-3,0,6]);
+  assert.deepEqual(crossings([[0,1],[1,1],[2,0]],1,1),[]);
+  assert.deepEqual(crossings([[0,0],[1,.5],[2,1.5]],1,.9),[1.4])
+});
 test('waveform comparison aligns independent time grids and preserves narrow glitches',()=>{
   const a=[[0,1,0],[1,2,1]],b=[[0,1,0],[.25,1.25,1],[.5,1.5,2],[1,2,1]];
   assert.deepEqual(sampleAt(a,.25),[.25,1.25,.25]);

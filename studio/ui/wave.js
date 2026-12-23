@@ -26,6 +26,46 @@ export function traces(result,choice){
  return {main:pre,other:post,postOnly:false}
 }
 
+export function windowFor(max,lo,span){
+ span=Math.max(max/300,Math.min(max,span));
+ return {lo:Math.max(0,Math.min(max-span,lo)),span}
+}
+
+export function zoomWindow(view,max,factor,anchor){
+ const span=windowFor(max,0,view.span/factor).span;
+ return windowFor(max,view.lo+(view.span-span)*anchor,span)
+}
+
+// Count a plateau at the threshold once, at its first sample, and only if
+// the next non-equal sample ends up on the other side of the threshold.
+export function crossings(rows,col,level){
+ const hits=[];
+ let previous;
+ for(let i=0;i<rows.length;i++){
+  const next=rows[i];
+  if(next[col]===level)continue;
+  if(previous!=null&&(rows[previous][col]<level)!==(next[col]<level)){
+   const a=rows[previous],b=rows[previous+1];
+   hits.push(a[0]+(b[0]-a[0])*(level-a[col])/(b[col]-a[col]))
+  }
+  previous=i
+ }
+ return hits
+}
+
+export function atSignal(signal,x){
+ const {rows,col}=signal;
+ if(x==null||x<rows[0][0]||x>rows.at(-1)[0])return null;
+ return sampleAt(rows,x)[col]
+}
+
+export function difference(a,b,unit){
+ if(a==null||b==null)return null;
+ if(unit==='V')return {delta:b-a,unit:'V'};
+ const ps=(b-a)*(unit==='ns'?1000:1);
+ return {delta:ps,unit:'ps',ghz:ps===0?null:1000/Math.abs(ps)}
+}
+
 export function points(rows,col,lo,hi,tx,ty){
  const end=Math.min(rows.length,lowerBound(rows,hi)+2);
  const pairs=[];

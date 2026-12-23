@@ -8,7 +8,7 @@
 </head>
 <body>
 <header>
- <div class="brand"><img src="chip.svg" alt="">Hongik IC Lab</div>
+ <div class="brand"><img src="chip.svg" alt="">Hongik IC Lab<button id="version" title="버전별 변경 내역" aria-haspopup="dialog" hidden></button></div>
  <div class="crumb"><span id="trail">Analog /</span><b id="name">inv</b><span id="changed"></span></div>
  <div id="pdk">SKY130A</div><div class="space"></div>
  <button id="generateAll" title="회로도에서 누락된 MOS, 하위 셀과 Metal1 포트를 일괄 배치합니다 (G)" aria-label="Generate All From Source" hidden>
@@ -19,6 +19,10 @@
  <button id="save" title="Ctrl + S">저장</button>
  <button id="run" class="primary" title="Ctrl + Enter">▶　전체 실행</button>
 </header>
+<dialog id="releaseNotes" aria-labelledby="releaseTitle">
+ <form method="dialog"><h2 id="releaseTitle">버전별 변경 내역</h2><button autofocus>닫기</button></form>
+ <div id="releaseList"></div>
+</dialog>
 <main>
  <aside id="library">
   <div class="title">설계 셀 <div class="space"></div><button id="clone" title="현재 셀 복제" aria-haspopup="dialog">복제</button><button id="new" title="새 셀 만들기" aria-label="새 셀 만들기" aria-haspopup="dialog">＋</button></div>
@@ -58,7 +62,30 @@
    </div>
    <div id="mainPane">
    <div class="paneTitle" id="layoutTitle" hidden><span>레이아웃</span><button data-editor="layout" title="레이아웃 전체 화면 열기">전체 ↗</button></div>
+   <div id="waveControls" hidden aria-label="파형 커서">
+    <div class="wave-marker mark-a">
+     <button data-marker="a" aria-pressed="true" title="A 커서 선택 (A)">A</button>
+     <input id="cursorA" aria-label="A 커서 좌표" type="number" step="any" placeholder="클릭"><span></span>
+    </div>
+    <div class="wave-marker mark-b">
+     <button data-marker="b" aria-pressed="false" title="B 커서 선택 (B 또는 Shift + 클릭)">B</button>
+     <input id="cursorB" aria-label="B 커서 좌표" type="number" step="any" placeholder="클릭"><span></span>
+    </div>
+    <button id="cursorFit" title="두 커서 사이 확대">A↔B 확대</button>
+    <button id="cursorClear" title="커서 모두 지우기 (Esc)">지우기</button>
+    <div class="space"></div>
+    <div class="wave-cross" title="선택한 신호의 50% VDD 교차점으로 커서 이동">
+     <span>50%</span><select id="crossSignal" aria-label="50% VDD 교차점 탐색 신호"></select>
+     <button id="crossPrev" aria-label="이전 교차점" title="이전 50% 교차점">‹</button>
+     <button id="crossNext" aria-label="다음 교차점" title="다음 50% 교차점">›</button>
+    </div>
+   </div>
    <svg id="canvas" xmlns="http://www.w3.org/2000/svg" tabindex="0"></svg>
+   <div id="waveNav" hidden>
+    <button id="waveBack" aria-label="왼쪽으로 이동" title="왼쪽으로 이동 (←)">←</button>
+    <svg id="waveOverview" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="slider" aria-label="전체 파형에서 표시 구간 이동"></svg>
+    <button id="waveForward" aria-label="오른쪽으로 이동" title="오른쪽으로 이동 (→)">→</button>
+   </div>
    <div id="routeNotices">
     <div id="activeNet" role="status" hidden><strong>NET</strong><span></span></div>
     <div id="shortAlert" role="status" hidden><strong>SHORT</strong><span></span></div>
@@ -83,6 +110,7 @@
    <div id="connectionList"></div>
    <div id="connectionDetail"></div>
   </section>
+  <div id="sample" class="wave-sample" hidden></div>
   <div id="inspector"></div>
   <section id="layers" hidden aria-label="레이어 설정">
    <h3>레이어<span class="space"></span>
@@ -257,7 +285,8 @@
 <p><b>설계 셀</b> 옆의 ＋로 빈 셀을 만들거나 복제로 현재 편집 내용을 다른 이름으로 저장합니다. 셀 이름을 입력한 뒤 Enter를 누르세요. Esc를 누르면 취소합니다.</p>
 <p><b>전체 실행</b>은 현재 셀을 저장하고 Xschem → ngspice, Magic → Netgen을 실행합니다. 왼쪽 메뉴로 개별 실행도 가능합니다. 저장한 셀은 <code>studio/cells</code>, 결과는 <code>studio/results</code>에 남습니다.</p>
 <p><b>회로도</b>에서 MOS와 핀을 놓고 배선 시작점과 끝점을 클릭하세요. 꺾이는 위치는 Space로 바꿉니다. 배선 끝이 다른 배선에 닿으면 접속됩니다. 핀 이름은 선택 후 오른쪽에서 바꾸세요. 테스트벤치에서 각 핀의 역할을 지정합니다.</p>
-<p><b>파형</b>에서 휠로 확대하고 클릭으로 기준점을 고정하세요. 기본 해석은 DC와 과도 해석을 지원합니다. 클록이 있는 예제에서는 클럭과 데이터, 출력이 별도 파형으로 표시됩니다. 오른쪽 표에서 상승 에지를 클릭하면 해당 구간을 확대합니다.</p>
+<p><b>파형</b>에서 Pre-sim(회로도)과 Post-sim(추출 후)을 겹쳐 보세요. 휠로 확대하고 가로 드래그, Shift + 휠, ← / → 또는 하단 막대로 이동합니다. 막대의 양 끝을 끌어 구간 폭을 조절하세요. F는 커서를 유지한 채 전체 보기입니다.</p>
+<p><b>커서</b>는 두 지점을 클릭해 A와 B를 놓습니다. A/B 키로 선택 후 선을 끌거나 숫자를 입력하세요. Shift + ← / →로 미세 조정하고 50% 옆에서 신호를 선택한 뒤 ‹ / ›로 교차점에 맞춥니다. Δ는 B − A입니다. Delete는 선택한 커서, Esc는 두 커서를 지웁니다.</p>
 <p><b>Post-layout</b>과 <b>전체 실행</b>은 LVS가 일치하면 같은 조건에서 레이아웃도 해석합니다. 겹쳐 보기의 주황색 실선은 회로도 출력, 분홍색 점선은 레이아웃 출력입니다. 지연 표의 행을 눌러 전이 구간을 확대하세요. 출력 기생 C를 펼치면 각 넷에 연결된 커패시턴스가 보입니다. 배선 저항은 제외합니다.</p>
 <p><b>Setup / Hold</b>는 상승 에지 DFF 전용입니다. D가 바뀌는 시각을 조절하며 CLK 상승에서 Q가 올바른 값을 캡처하는지 확인합니다. 기본값은 기준 CLK → Q 지연 대비 +10%까지 허용합니다. 시간차는 각 신호의 50% VDD 교차 기준입니다. Setup은 tCLK − tD, Hold는 tD − tCLK로 계산합니다.</p>
 <p>오른쪽 표에서 전이를 선택하면 통과한 파형과 인접한 실패 파형을 겹쳐 보여 줍니다. 위쪽 목록에서 개별 시험을 선택하거나 휠로 경계를 확대하세요. 음수 Hold는 CLK 전에 D가 바뀌어도 이전 값을 잡은 경우입니다. 추출 후 결과는 기생 C를 포함하고 배선 저항은 제외합니다.</p>

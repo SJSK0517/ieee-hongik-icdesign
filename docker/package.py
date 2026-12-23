@@ -8,11 +8,11 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "hongik-ic-lab:sky130a-0.18.0"
+TAG = "hongik-ic-lab:sky130a-0.19.0"
 IMAGE = "hongik-ic-lab.tar"
 LAUNCHERS = ("Start_Design_Environment.bat", "Stop_Design_Environment.bat")
 SOURCES = ("Dockerfile", ".dockerignore", "compose.yaml", ".gitattributes",
-           "README.md", "studio.cmd", *LAUNCHERS, "docker", "studio")
+           "README.md", "CHANGELOG.md", "studio.cmd", *LAUNCHERS, "docker", "studio")
 
 
 def run(*cmd, **kwargs):
@@ -48,12 +48,16 @@ def package(out, revision, prebuilt):
                          for name in LAUNCHERS}
             if TAG.encode() not in read("compose.yaml") or TAG.encode() not in launchers[LAUNCHERS[0]]:
                 raise SystemExit("Image tag differs from Compose or launcher.")
+            latest=read("CHANGELOG.md").decode().split("\n## ",1)[1].split()[0]
+            if latest!=TAG.rsplit("-",1)[1]:
+                raise SystemExit("Update CHANGELOG.md to match the image version.")
             with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
                 for name, data in launchers.items():
                     bundle.writestr(name, data)
                 bundle.writestr("compose.yaml", read("compose.yaml"))
                 bundle.writestr("START_HERE.txt", b"\xef\xbb\xbf" + read("docker/STUDENT.md").replace(b"\n", b"\r\n"))
                 bundle.writestr("NOTICES.md", read("docker/NOTICES.md"))
+                bundle.writestr("CHANGELOG.md", read("CHANGELOG.md"))
                 bundle.writestr("SHA256SUMS.txt", f"{digest.hexdigest()}  {IMAGE}\n")
                 bundle.writestr("lab-source.tar", source.read_bytes())
                 bundle.write(image, IMAGE)

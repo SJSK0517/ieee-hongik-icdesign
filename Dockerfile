@@ -34,6 +34,7 @@ RUN sta -version
 
 FROM sta-tools AS lab
 WORKDIR /opt/lab
+COPY CHANGELOG.md /opt/CHANGELOG.md
 COPY studio/*.py ./
 COPY studio/ui/ ./ui/
 COPY studio/cells/ ./cells/

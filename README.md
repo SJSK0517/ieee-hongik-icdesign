@@ -1,5 +1,7 @@
 # ieee-hongik-icdesign
 
+**v0.19.0** · [버전별 릴리스 노트](CHANGELOG.md) · [파형 뷰어 사용법](studio/README.md#파형-뷰어)
+
 **Hongik IC Lab**은 SKY130A 기반 풀커스텀 IC 설계를 실습하는 로컬 웹 앱입니다. 회로도와 레이아웃을 같은 셀에 저장하고, 파형과 검증 리포트를 한 창에서 확인할 수 있습니다.
 
 | 작업 | 도구 | 결과 |
@@ -25,7 +27,9 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 
 학생 PC에 별도 Ubuntu 배포판을 설치할 필요가 없습니다. 기본 WSL 2 방식에는 [Windows의 WSL 2와 하드웨어 가상화](https://docs.docker.com/desktop/setup/install/windows-install/)가 필요합니다. [Docker의 WSL 안내](https://docs.docker.com/desktop/features/wsl/)를 참고하세요.
 
-0.18.0에서 [멀티핑거 인버터](http://127.0.0.1:3000/#finger_inv/layout)를 열고 **Slew × Load → 회로도 + 레이아웃 → 3 × 3 → 타이밍 표 생성**을 누르세요. 표에서 입력 전이 50 ps, 부하 20 fF를 선택하고 **차이 Δ**로 바꾸면 두 출력 파형을 비교할 수 있습니다. **OpenSTA 통과**를 확인하고 **레이아웃 .lib**와 **검증 ZIP**을 내려받으세요. [Liberty 실습](studio/README.md#liberty와-opensta)에서 측정 범위와 검증 방법을 확인하세요.
+[멀티핑거 인버터](http://127.0.0.1:3000/#finger_inv/wave)를 열고 **Post-layout → 겹쳐 보기**에서 오른쪽 **tPHL**을 누르세요. A와 B가 각각 Pre-sim과 Post-sim의 출력 전이에 놓입니다. 휠로 확대하고 좌우로 드래그하거나 아래 탐색 막대를 움직여 보세요. 왼쪽 위 버전 번호를 누르면 설치된 버전과 변경 이력이 표시됩니다.
+
+**Slew × Load → 회로도 + 레이아웃 → 3 × 3 → 타이밍 표 생성**을 누르세요. 표에서 입력 전이 50 ps, 부하 20 fF를 선택하고 **차이 Δ**로 바꾸면 두 출력 파형을 비교할 수 있습니다. **OpenSTA 통과**를 확인하고 **레이아웃 .lib**와 **검증 ZIP**을 내려받으세요. [Liberty 실습](studio/README.md#liberty와-opensta)에서 측정 범위와 검증 방법을 확인하세요.
 
 [계층형 DFF](http://127.0.0.1:3000/#hier_dff/layout)를 열고 **Setup / Hold → PVT 일괄 측정 → 회로도 + 레이아웃 → 일괄 측정 실행**을 누르세요. 공정·전압·온도를 최대 45조건까지 조합합니다. D 상승과 하강에서 각각 가장 큰 Setup과 Hold 값을 선택해 통과와 실패 파형을 비교하세요. [DFF 타이밍 실습](studio/README.md#setup--hold)에서 단일 조건 측정과 최악 조건 판정 기준을 확인할 수 있습니다.
 
@@ -54,7 +58,7 @@ Windows x64에서 Docker Desktop을 Linux 컨테이너 모드로 실행합니다
 저장소에는 소스만 있습니다. 수업용 예제만 커밋한 상태에서 Git, Python 3.10 이상, Docker를 사용할 수 있는 PC로 저장소 루트에서 실행합니다. 최초 빌드에 인터넷 연결이 필요합니다.
 
 ```sh
-python3 docker/package.py ../Hongik-IC-Lab-0.18.0-windows-amd64.zip
+python3 docker/package.py ../Hongik-IC-Lab-0.19.0-windows-amd64.zip
 ```
 
 - 스크립트는 Git HEAD의 파일로 Linux AMD64 이미지를 빌드합니다. 커밋하지 않은 실습 변경과 로컬 결과는 제외합니다. 이미지에 넣을 셀 목록은 `.dockerignore`에서 관리합니다.

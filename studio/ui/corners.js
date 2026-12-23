@@ -2,7 +2,7 @@ import {timingRows} from './wave.js';
 import {initialSlice,sliceKeys,trackLabel} from './pvt.js';
 
 export const cornerColors={tt:'#ffbd68',ss:'#ff7891',ff:'#62c6ff',sf:'#c59bff',fs:'#a7ea78'};
-export const sourceName={pre:'회로도',post:'레이아웃'};
+export const sourceName={pre:'Pre-sim',post:'Post-sim'};
 
 export function sweepView(sweep,test={corner:'tt',vdd:1.8}){
  return {side:sweep.post?'post':'pre',hidden:new Set(),metric:0,...initialSlice(sweep,test)}

@@ -40,7 +40,7 @@ export function timingSummary(r,state){
  return Object.entries(titles).map(([key,title])=>{
   const pre=r.pre?.cases?.[key],post=r.post?.cases?.[key];
   const text=r.post?(pre?.safe??'—')+' → '+(post?.safe??'—')+' ps':label(pre.safe);
-  return '<button data-tcase="'+key+'" aria-pressed="'+(state.key===key)+'" title="'+(r.post?'회로도 → 레이아웃':'회로도')+'">'+
+  return '<button data-tcase="'+key+'" aria-pressed="'+(state.key===key)+'" title="'+(r.post?'Pre-sim → Post-sim':'Pre-sim')+'">'+
    '<span>'+title+'</span><b>'+text+'</b></button>'
  }).join('')
 }
@@ -59,14 +59,14 @@ export function timingPanel(r,state,name,t){
   '<span>'+conditionName(cfg)+'</span></button>':'';
  return back+'<section class="block timing-panel"><h3>Setup / Hold <small>'+sourceName[state.side]+' · ps</small></h3>'+
   '<div class="timing-row"><span>D 전이</span><b>FAIL</b><b>PASS</b></div>'+rows+
-  '<div class="detail">통과 쪽 경계값 · '+cfg.step+' ps 간격'+(r.post?'<br>하단 수치는 회로도 → 레이아웃':'')+'</div></section>'+
+  '<div class="detail">통과 쪽 경계값 · '+cfg.step+' ps 간격'+(r.post?'<br>하단 수치는 Pre-sim → Post-sim':'')+'</div></section>'+
   '<section class="block"><h3>'+titles[state.key]+'<small>'+base+'</small></h3>'+
   (item.status==='bounded'?'':'<div class="detail danger">'+unbounded[item.status]+' · 경계 미확정</div>')+
   '<div class="trial-head"><span>판정</span><span>시간차</span><span>CLK → Q</span></div>'+detail(main)+(other?detail(other):'')+
   '<div class="field">기준 CLK → Q<b>'+fmt(item.nominal)+'</b></div>'+
   (cfg.limit?'<div class="field">허용 (+'+cfg.limit+'%)<b>'+fmt(item.maximum)+'</b></div>':'<div class="detail">기능만 판정 · 지연 제한 없음</div>')+
   (state.key.startsWith('hold')?'<div class="detail">음수 Hold는 D가 CLK보다 먼저 바뀌어도 이전 값을 캡처한 경우입니다.</div>':'')+
-  '</section><div id="sample" class="wave-sample"></div>'+
+  '</section>'+
   '<section class="block"><div class="detail">'+conditionName(cfg)+'<br>부하 '+t.load+' fF · 전이 '+t.rise+' ps'+
   (state.side==='post'?'<br>LVS 일치 · 기생 C 포함 · 배선 R 제외':'')+'</div>'+
   '<div class="corner-files">'+link('csv')+link('zip')+'</div>'+

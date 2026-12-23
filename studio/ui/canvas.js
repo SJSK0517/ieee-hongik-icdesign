@@ -1,5 +1,6 @@
 import {mosLabel} from './mos.js';
-import {points,sampleAt,timingWindow,traces} from './wave.js';
+import {points,timingWindow,traces,zoomWindow} from './wave.js';
+import {createWaveView} from './waveView.js';
 import {cornerTracks} from './corners.js';
 import {currentTiming,timingChoice,captureWindow,timingStart,timingSpan} from './timing.js';
 import {pathRects,extendPath,pathPin,pathPoint} from './path.js';
@@ -20,6 +21,8 @@ export const colors={
 const cutLayers=new Set(['ndiffc','pdiffc','psubdiffcont','nsubdiffcont',...viaTypes]);
 const $=id=>document.getElementById(id);
 const svg=$('canvas'),teal='#59e4c7',amber='#ffbd68',white='#eff6ff',red='#ff647c';
+const viewer=createWaveView(svg,draw);
+export const waveKey=viewer.key;
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const line=(x,y,u,v,color=teal,w=2,extra='')=>'<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+v+'" stroke="'+color+'" stroke-width="'+w+'" '+extra+'/>';
 const rect=(x,y,w,h,fill,stroke='none',extra='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+fill+'" stroke="'+stroke+'" '+extra+'/>';
@@ -43,10 +46,12 @@ export function setup(state,actions){
  setupPeer();
  svg.addEventListener('pointerdown',down);svg.addEventListener('pointermove',move);svg.addEventListener('pointerup',up);
  svg.addEventListener('pointercancel',()=>{
+  if(s.view==='wave')viewer.cancel();
   if(s.drag?.type==='ruler')s.start=null;
   s.drag=null;s.preview=null;draw()
  });
  svg.addEventListener('pointerleave',()=>{
+  if(s.view==='wave'){viewer.leave();return}
   if(!s.drag&&s.tool==='ruler'){rulerCursor=s.preview=null;drawRulers()}
   if(!s.drag&&['path','via'].includes(s.tool)){s.preview=null;drawRouting()}
   if(!s.drag&&s.tool==='rect'){s.preview=null;draw()}
@@ -55,13 +60,15 @@ export function setup(state,actions){
   if(s.tool==='ruler'&&s.preview&&rulerCursor&&['Shift','Alt'].includes(e.key))trackRuler(rulerCursor,e)
  });
  svg.addEventListener('wheel',e=>{
-  e.preventDefault();zoom(e.deltaY>0?1/1.22:1.22,...xy(e));
+  e.preventDefault();
+  if(s.view==='wave'&&(!plot||viewer.scroll(e)))return;
+  zoom(e.deltaY>0?1/1.22:1.22,...xy(e));
   if(s.tool==='ruler')trackRuler(xy(e),e)
  },{passive:false});
- svg.addEventListener('dblclick',()=>{if(s.view==='wave')fit()});
+ svg.addEventListener('dblclick',()=>{if(s.view==='wave'){waveReset();fit()}});
 }
 export function reset(){lastClick=peerView=peerPan=null;views={};waveReset();s.drag=s.preview=s.start=null}
-export function waveReset(){wave={};plot=null}
+export function waveReset(){wave={};plot=null;if(s.view==='wave')viewer.cancel()}
 export function clearArrivals(){wave.arrival=null}
 function boxFit([x,y,u,v]){
  const k=clamp(Math.min((W-136)/Math.max(100,u-x),(H-110)/Math.max(100,v-y)),.03,8);
@@ -123,12 +130,17 @@ export function focusLvs(issue){
  }else delete views[s.view];
  draw()
 }
-export function fit(){if(s.view==='wave'){waveReset();wave.full=true}else delete views[s.view];peerView=null;draw()}
+export function fit(){
+ if(s.view==='wave'){
+  const {a,b,active}=wave;
+  wave={a,b,active,full:true}
+ }else delete views[s.view];
+ peerView=null;draw()
+}
 export function zoom(f,x=W/2,y=H/2){
  if(s.view==='wave'&&plot){
-  const p=clamp((x-plot.x)/plot.w,0,1),span=clamp(wave.span/f,plot.max/300,plot.max);
-  wave.lo=clamp(wave.lo+(wave.span-span)*p,0,plot.max-span);wave.span=span;
- }else if(z){
+  Object.assign(wave,zoomWindow(wave,plot.max,f,clamp((x-plot.x)/plot.w,0,1)));
+ }else if(s.view!=='wave'&&z){
   const [a,b]=world(x,y);z.k=clamp(z.k*f,.02,layout()?24:15);
   const [u,v]=world(x,y);z.x+=a-u;z.y+=b-v
  }
@@ -761,13 +773,13 @@ export function focusEdge(time){
  wave.arrival=null;
  wave.lo=Math.max(0,time-.65);
  wave.span=Math.min(4.2,plot.max-wave.lo);
- wave.cursor=time;wave.mark=time;draw();
+ wave.a=time;wave.b=null;wave.active='b';draw();
 }
 export function focusDelay(row){
  if(!plot)return;
  const win=timingWindow(row,plot.max);
  if(win){
-  wave={...win,colors:row.colors};
+  wave={...win,colors:row.colors,a:win.arrival[0],b:row.single?null:win.arrival[1],active:'b'};
   if(row.single)clearArrivals();
   draw()
  }
@@ -791,28 +803,20 @@ function arrivals(tx,ty,vdd){
  return '<g data-arrivals="">'+line(a,y,b,y,white,1.5,'stroke-dasharray="3 3"')+
   dot(a,y,5,'#0c1420')+dot(b,y,5,'#0c1420')+dot(a,y,3.6,first)+dot(b,y,3.6,last)+tag+'</g>'
 }
-function cursorValues(t,row,signals,outputs,relative){
- const unit=s.mode==='dc'?' V':' ns',sample=$('sample');
- const value=(name,v,cls='')=>'<div class="field '+cls+'">'+name+'<b>'+v.toFixed(4)+' V</b></div>';
- const input=(name,v)=>relative?'<div class="field">'+name+'<b>'+(100*v/outputs[0].vdd).toFixed(2)+'% VDD</b></div>':value(name,v);
- $('pos').textContent=t.toFixed(4)+unit;
- if(!sample)return;
- let html='<b>'+t.toFixed(4)+unit+'</b>';
- if(wave.mark!=null)html+='<span>Δ '+Math.abs(t-wave.mark).toFixed(4)+unit+'</span>';
- if(signals.clock)html+=input(signals.clock,row[3]);
- if(signals.clock_b)html+=input(signals.clock_b,row[4]);
- html+=input(signals.pulse,row[1]);
- for(const {key,color,v,label} of outputs){
-  const source=({pre:'회로도',post:'레이아웃'})[key];
-  const tag=source||'<i class="sw" style="background:'+color+'"></i> '+label;
-  html+=value(signals.probe+' · '+tag,v,key)
+function signalSeries(sim,outputs,inputs,project){
+ // A normalized PVT plot shares a single input lane. Identify the supply
+ // of the actual voltage samples used for that lane in the cursor table.
+ const supply=outputs.some(o=>o.vdd!==outputs[0].vdd)&&s.mode==='tran'?' · '+outputs[0].vdd+' V':'';
+ const signals=inputs.filter(([col])=>col!==2).map(([col,role,color],i)=>({
+  rows:sim[s.mode],col,label:sim.signals[role]+supply,color,vdd:outputs[0].vdd,
+  ty:v=>project(i,v*outputs[0].scale)
+ }));
+ for(const o of outputs){
+  const name=({pre:'Pre-sim',post:'Post-sim'})[o.key]||o.label;
+  signals.push({rows:o.sim[s.mode],col:2,key:o.key,label:sim.signals.probe+' · '+name,
+   vdd:o.vdd,output:true,color:o.color,ty:v=>project(inputs.length-1,v*o.scale)})
  }
- if(outputs.length===2&&outputs[1].key==='post')html+=value('ΔV',outputs[1].v-outputs[0].v);
- sample.innerHTML=html
-}
-function sampleOutputs(outputs,t){
- // A DC curve ends at its own supply. Never extrapolate its last sample.
- return outputs.filter(o=>s.mode!=='dc'||t<=o.sim.dc.at(-1)[0]).map(o=>({...o,v:sampleAt(o.sim[s.mode],t)[2]}))
+ return signals
 }
 function lanes(sim,outputs,v,relative){
  const data=sim.tran,check=sim.check,max=data.at(-1)[0];
@@ -820,7 +824,7 @@ function lanes(sim,outputs,v,relative){
  if(sim.signals.clock_b)channels.push([4,'clock_b','#72b6ff']);
  channels.push([1,'pulse',teal],[2,'probe',outputs.length>1?white:outputs[0].color]);
  wave.span??=max;wave.lo??=0;
- const left=W<600?48:72,w=W-left-19,top=42,h=(H-top-71)/channels.length;
+ const left=W<600?48:72,w=W-left-28,top=42,h=(H-top-44)/channels.length;
  const hi=wave.lo+wave.span,tx=t=>left+w*(t-wave.lo)/wave.span;
  plot={x:left,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
  const label=role=>sim.signals[role];
@@ -841,7 +845,7 @@ function lanes(sim,outputs,v,relative){
   b+=line(tx(t),top,tx(t),endY,'#304254',1);
   b+=text(tx(t),endY+18,t.toFixed(wave.span<1?3:2),'#afc3dc',11,'middle')
  }
- b+=text(left+w/2,H-20,'Time (ns)','#afc3dc',12,'middle');
+ b+=text(left+w/2,H-7,'Time (ns)','#afc3dc',12,'middle');
  check.edges.forEach((edge,i)=>{
   const a=Math.max(wave.lo,edge),z=Math.min(hi,edge+2);
   if(z>a)b+=rect(tx(a),top,tx(z)-tx(a),endY-top,'#9483fa','none','fill-opacity=".07"');
@@ -862,21 +866,14 @@ function lanes(sim,outputs,v,relative){
  });
  b+='</g>';
  b+=arrivals(tx,value=>ty(channels.length-1,value),v);
- for(const t of new Set([wave.mark,wave.cursor])){
-  if(t==null||t<wave.lo||t>hi)continue;
-  const row=sampleAt(data,t),samples=sampleOutputs(outputs,t),px=tx(t);
-  b+=line(px,top,px,endY,white,1,'stroke-dasharray="3 3"');
-  channels.forEach(([col,role,color],i)=>{if(col!==2)b+=dot(px,ty(i,row[col]*outputs[0].scale),3.6,color)});
-  for(const sample of samples)b+=dot(px,ty(channels.length-1,sample.v*sample.scale),3.6,sample.color);
-  cursorValues(t,row,sim.signals,samples,relative)
- }
+ Object.assign(plot,{top,bottom:endY,unit:'ns',start:0,series:signalSeries(sim,outputs,channels,ty)});
  return b
 }
 function timingPlot(r,state){
  const {item,main,other}=timingChoice(r,state),v=r.config.vdd;
  if(wave.span==null)Object.assign(wave,captureWindow(main,other,wave.full));
  const lo=wave.lo+timingStart,hi=lo+wave.span;
- const left=W<580?48:68,w=W-left-24,top=55,bottom=H-68,h=(bottom-top)/3;
+ const left=W<580?48:68,w=W-left-27,top=55,bottom=H-44,h=(bottom-top)/3;
  const tx=t=>left+w*(t-lo)/wave.span;
  const ty=(i,y)=>top+i*h+h*(.81-.62*y/v);
  const inside=t=>t!=null&&t>=lo&&t<=hi;
@@ -906,7 +903,7 @@ function timingPlot(r,state){
   const t=k*step;
   b+=line(tx(t),top,tx(t),bottom,'#334659',1)+text(tx(t),bottom+16,Number(t.toFixed(2)),muted,11,'middle')
  }
- b+=text(left+w/2,H-19,'CLK ↑ 기준 시간 (ps)',muted,12,'middle');
+ b+=text(left+w/2,H-7,'CLK ↑ 기준 시간 (ps)',muted,12,'middle');
  if(inside(0))b+=line(tx(0),top-7,tx(0),bottom,clk,1.4,'stroke-dasharray="4 4"')+
   text(clamp(tx(0),left+41,left+w-41),top-12,'CLK ↑ 0 ps',clk,12,'middle');
  if(inside(item.maximum))b+=line(tx(item.maximum),top+2*h,tx(item.maximum),bottom,fail,1,'stroke-dasharray="3 4"')+
@@ -939,28 +936,21 @@ function timingPlot(r,state){
  }
  b+=distance(main.dataPs,top+h+13,(state.key.startsWith('setup')?'Setup ':'Hold ')+main.margin+' ps')||'';
  b+=distance(main.delay,top+3*h-13,'CLK → Q '+(main.delay??0).toFixed(2)+' ps')||'';
- for(const x of new Set([wave.mark,wave.cursor])){
-  if(x==null)continue;
-  const t=x+timingStart;
-  if(!inside(t))continue;
-  const px=tx(t);
-  b+=line(px,top,px,bottom,white,1,'stroke-dasharray="4 3"');
-  $('pos').textContent=t.toFixed(2)+' ps';
-  let sample='<b>'+t.toFixed(2)+' ps</b>'+(wave.mark==null?'':'<span>Δ '+Math.abs(wave.mark-x).toFixed(2)+' ps</span>');
-  for(const p of traces){
-   const row=sampleAt(p.trace,t);
-   rows.forEach(([col,,color],i)=>{if(col!==3||p===main)b+=dot(px,ty(i,row[col]),3.5,col===3?clk:p.passed?pass:fail)});
-   sample+='<div class="field">'+(p.passed?'PASS':'FAIL')+'<b>D '+row[1].toFixed(3)+' · Q '+row[2].toFixed(3)+' V</b></div>'
+ const series=[];
+ rows.forEach(([col,label,color],i)=>{
+  for(const trial of (col===3?[main]:traces)){
+   const name=col===3?label:label+(trial.passed?' · PASS':' · FAIL');
+   series.push({rows:trial.trace,col,label:name,color:col===3?clk:!trial.passed?fail:other?pass:color,
+    output:col===2,ty:value=>ty(i,value),vdd:v})
   }
-  if($('sample'))$('sample').innerHTML=sample
- }
+ });
+ Object.assign(plot,{top,bottom,unit:'ps',start:timingStart,series});
  return b+'</g>'
 }
 function wavePlot(){
  const r=ui.results(),{main,other,postOnly}=traces(r,s.waveSource);
  const timing=currentTiming(r,s.timingView);
  if(s.timingView&&timing){
-  if($('sample'))$('sample').replaceChildren();
   return timingPlot(timing,s.timingView)
  }
  const comparing=s.sweepView&&r.sweep?.keys;
@@ -975,7 +965,6 @@ function wavePlot(){
  for(const o of outputs)o.scale=relative?1/o.vdd:1;
  const ref=s.mode==='dc'?outputs.find(o=>o.vdd===vMax):outputs[0];
  const sim=ref?.sim;
- if($('sample'))$('sample').replaceChildren();
  if(sim?.check)return lanes(sim,outputs,v,relative);
  const data=sim?.[s.mode];
  if(!data){
@@ -984,12 +973,12 @@ function wavePlot(){
  }
  const max=data.at(-1)[0];
  wave.span??=max;wave.lo??=0;
- const x=60,y=32,w=W-92,h=H-105,hi=wave.lo+wave.span;
+ const x=60,y=32,w=W-92,h=H-78,hi=wave.lo+wave.span;
  let low=-.08,high=v+.08;
  for(const t of outputs)for(const row of t.sim[s.mode]){low=Math.min(low,row[2]*t.scale);high=Math.max(high,row[2]*t.scale)}
  const tx=t=>x+w*(t-wave.lo)/wave.span,ty=a=>y+h*(high-a)/(high-low),label=s.mode==='dc'?sim.signals.pulse+' (V)':'Time (ns)';
  plot={x,w,max};$('scale').textContent=Math.round(max/wave.span*100)+'%';
- let b='<defs><clipPath id="frame">'+rect(x,y,w,h,'white')+'</clipPath></defs>'+text(12,20,relative?'% VDD':'V','#acc4df')+text(x+w/2,H-21,label,'#acc4df',13,'middle');
+ let b='<defs><clipPath id="frame">'+rect(x,y,w,h,'white')+'</clipPath></defs>'+text(12,20,relative?'% VDD':'V','#acc4df')+text(x+w/2,H-7,label,'#acc4df',13,'middle');
  for(let i=0;i<=6;i++){
   const a=v*i/6;b+=line(x,ty(a),x+w,ty(a),'#314051',1)+text(x-11,ty(a)+4,relative?(a*100).toFixed(1):a.toFixed(2),'#acc4df',12,'end')
  }
@@ -1002,19 +991,17 @@ function wavePlot(){
  for(const t of outputs)b+=waveLine(t.sim[s.mode],2,tx,y=>ty(y*t.scale),t.color,t.key);
  b+='</g>';
  b+=arrivals(tx,ty,v);
- for(const t of new Set([wave.mark,wave.cursor])){
-  if(t==null||t<wave.lo||t>hi)continue;
-  const row=sampleAt(data,t),samples=sampleOutputs(outputs,t),px=tx(t);
-  b+=line(px,y,px,y+h,white,1,'stroke-dasharray="4 4"')+dot(px,ty(row[1]*ref.scale),4,teal);
-  for(const sample of samples)b+=dot(px,ty(sample.v*sample.scale),4,sample.color);
-  cursorValues(t,row,sim.signals,samples,relative)
- }
+ Object.assign(plot,{top:y,bottom:y+h,start:0,unit:s.mode==='dc'?'V':'ns',
+  series:signalSeries(sim,outputs,[[1,'pulse',teal],[2,'probe']],(_,v)=>ty(v))});
  return b
 }
 export function draw(){
  if(!s?.cell||s.view==='report')return;
  W=svg.clientWidth;H=svg.clientHeight;if(!W||!H)return;
- if(s.view==='wave'){svg.innerHTML=wavePlot();return}
+ if(s.view==='wave'){
+  svg.innerHTML=wavePlot()+'<g id="waveMarkers" pointer-events="none"></g>';
+  viewer.render(plot,wave);return
+ }
  z=views[s.view];if(!z)fitCell();hits=[];
  const checks=layout()?layoutChecks():null;
  let b=grid()+(layout()?physical(checks):s.view==='symbol'?standalone():circuit());
@@ -1091,12 +1078,6 @@ function placed(selection){
  // Normalizing T junctions may replace wire indices.
  return selection.filter(a=>a.key!=='wires')
 }
-function tracking(px,click){
- if(!plot)return;
- wave.cursor=wave.lo+clamp((px-plot.x)/plot.w,0,1)*wave.span;
- if(click)wave.mark=wave.cursor;
- draw()
-}
 function snapped(screen,e){
  if(layout()&&s.tool!=='via'&&!s.filters.visible(s.layer))return snap(world(...screen));
  if(layout()&&(s.tool==='path'||s.tool==='via')){
@@ -1150,7 +1131,7 @@ function snapped(screen,e){
 function down(e){
  if(s.busy||e.button===2)return;e.preventDefault();svg.focus();svg.setPointerCapture(e.pointerId);
  const screen=xy(e);
- if(s.view==='wave'){tracking(screen[0],true);return}
+ if(s.view==='wave'){viewer.down(e,...screen);return}
  if(s.tool==='pan'||s.view==='symbol'||e.button===1){s.drag={type:'pan',screen,x:z.x,y:z.y};return}
  if(s.tool==='mark'){
   probeClick(e,layout(),screen,world(...screen),z.k,hits);
@@ -1231,7 +1212,7 @@ function target(d,p){
 function move(e){
  if(!s.cell||s.busy)return;
  const [px,py]=xy(e);
- if(s.view==='wave'){tracking(px,false);return}
+ if(s.view==='wave'){viewer.move(px,py);return}
  if(s.tool==='ruler'&&s.drag?.type!=='pan'){trackRuler([px,py],e);return}
  const p=snapped([px,py],e),d=s.drag;
  $('pos').textContent=layout()?p.map(v=>(v/100).toFixed(2)).join(', ')+' µm':p.join(', ');
@@ -1253,6 +1234,7 @@ function move(e){
  if(!d&&(s.tool==='path'||s.tool==='via'))drawRouting();else draw()
 }
 function up(e){
+ if(s.view==='wave'){viewer.up(...xy(e));return}
  const d=s.drag;s.drag=null;
  if(!d||d.type==='pan')return;
  if(d.type==='ruler'){

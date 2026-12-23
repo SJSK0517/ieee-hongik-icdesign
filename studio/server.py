@@ -449,11 +449,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(archive,"application/zip",file="hongik-cells.zip")
         if self.path=="/health":
             return self.reply(b"Hongik-IC","text/plain")
+        if self.path=="/changelog":
+            return self.reply((ROOT.parent/"CHANGELOG.md").read_bytes(),"text/plain; charset=utf-8")
         if self.path=="/sweep-progress":
             # The simulation owns LOCK. Publish a complete read-only snapshot.
             return self.reply(encode(SWEEP_PROGRESS))
         path="/index.html" if self.path=="/" else self.path
-        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/corners.js","/pvt.js","/timing.js","/timingGrid.js","/characterize.js","/characterize.css","/generate.js","/mos.js","/chip.svg"):
+        if path in ("/index.html","/style.css","/app.js","/canvas.js","/edit.js","/symbols.js","/physical.js","/path.js","/via.js","/via.json","/spacing.js","/connectivity.js","/probe.js","/lvs.js","/wave.js","/waveView.js","/corners.js","/pvt.js","/timing.js","/timingGrid.js","/characterize.js","/characterize.css","/generate.js","/mos.js","/chip.svg"):
             return self.reply((ROOT/"ui"/path[1:]).read_bytes(),mimetypes.guess_type(path)[0])
         sym=re.fullmatch(rf"/symbol/({NAME})[.]sym",self.path)
         if sym:
